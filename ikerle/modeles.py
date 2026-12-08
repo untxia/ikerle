@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -181,3 +182,45 @@ class Regle:
             confiance=confiance,
             extrait=extrait,
         )
+
+
+@dataclass(frozen=True)
+class Profil:
+    """Ce qui distingue un outil construit sur ce moteur (Ikerle, Sendo…) : nom, catalogue, réglages.
+
+    Le fichier de réglages est ``.<nom>.json``, le dossier d'état ``.<nom>/`` et les commentaires
+    d'ignore ``<nom>: ignore[ID] raison``.
+    """
+
+    nom: str  # en minuscules : « ikerle », « sendo »
+    titre: str  # pour les rapports : « Ikerle », « Sendo »
+    version: str
+    motif_id: str  # expression régulière d'un identifiant de règle, ex. ``[A-K]\d{2}``
+    catalogue: tuple[Regle, ...]
+    objectif: int = 90
+    mot: tuple[str, str] = ("faille", "failles")  # singulier, pluriel
+    feminin: bool = True  # accord de « ouvertes », « ignorées »
+
+    def accorder(self, adjectif: str) -> str:
+        """« ouvert » → « ouvertes » (faille) ou « ouverts » (problème)."""
+        return adjectif + ("es" if self.feminin else "s")
+
+    @property
+    def fichier_reglages(self) -> str:
+        return f".{self.nom}.json"
+
+    @property
+    def dossier(self) -> str:
+        return f".{self.nom}"
+
+    @property
+    def par_id(self) -> dict[str, Regle]:
+        return {r.id: r for r in self.catalogue}
+
+    def regles_actives(self) -> list[Regle]:
+        return [r for r in self.catalogue if r.active]
+
+    @property
+    def ignore_en_ligne(self) -> "re.Pattern[str]":
+        m = self.motif_id
+        return re.compile(rf"{re.escape(self.nom)}:\s*ignore\[(?P<ids>{m}(?:\s*,\s*{m})*)\](?P<raison>[^\n]*)")

@@ -8,6 +8,12 @@ Chercheur en sécurité pour mes agents IA et mes projets logiciels. Le cahier d
 - Phases suivantes : 2 configs et CI (E, F, G, OSV.dev, hook, GitHub Action, SARIF), 3 triage IA, 4 tests d'attaque, 5 veille et liens avec Zaindari et Buruzagi.
 - Ne pas commencer une phase avant que la précédente ait passé sa porte et que je l'aie validée.
 
+## Moteur partagé avec Sendo
+
+- Sendo (`../sendo`) importe le moteur, les rapports et plus tard le triage IA d'Ikerle au lieu de les recopier.
+- Tout ce qui est propre à un outil passe par `Profil` (`ikerle/modeles.py`) : nom, version, catalogue, motif des identifiants, objectif de score. Il donne `.<nom>.json`, `.<nom>/` et `<nom>: ignore[ID] raison`.
+- Ne jamais réécrire « Ikerle » ou `.ikerle` en dur dans `moteur.py` ou `rapport.py` : utiliser `resultat.profil`. Une modification du moteur se teste aussi avec les tests de Sendo.
+
 ## Règles de construction
 
 - Python 3.11 ou plus récent, bibliothèque standard uniquement. Doit tourner sous Windows, WSL, Linux Mint et GitHub Actions.

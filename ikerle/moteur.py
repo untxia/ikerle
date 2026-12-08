@@ -1,4 +1,8 @@
-"""Moteur : parcours des fichiers, application des règles, alertes ignorées, score."""
+"""Moteur : parcours des fichiers, application des règles, alertes ignorées, score.
+
+Le moteur sert plusieurs outils : chaque outil passe son ``Profil`` (nom, catalogue, réglages).
+Sans profil, c'est celui d'Ikerle.
+"""
 
 from __future__ import annotations
 
@@ -15,12 +19,14 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from . import __version__
-from .modeles import Confiance, Constat, Fichier, Gravite, Projet, Regle
-from .regles import CATALOGUE, regles_actives
+from .modeles import Confiance, Constat, Fichier, Gravite, Profil, Projet, Regle
+from .regles import CATALOGUE
+
+IKERLE = Profil(nom="ikerle", titre="Ikerle", version=__version__, motif_id=r"[A-K]\d{2}", catalogue=tuple(CATALOGUE))
 
 DOSSIERS_EXCLUS = {
     ".git", "node_modules", ".venv", "venv", "env", "__pycache__", "dist", "build", ".next", ".svelte-kit", ".nuxt",
-    ".output", "coverage", ".ikerle", ".turbo", ".vercel", "target", "vendor", "site-packages", ".mypy_cache",
+    ".output", "coverage", ".ikerle", ".sendo", ".turbo", ".vercel", "target", "vendor", "site-packages", ".mypy_cache",
     ".pytest_cache", ".tox", ".idea", ".cache", ".parcel-cache", "out", ".expo", ".gradle", "Pods", ".terraform",
 }
 EXTENSIONS_TEXTE = {
@@ -30,14 +36,14 @@ EXTENSIONS_TEXTE = {
 }
 FICHIERS_EXCLUS = {
     "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "Cargo.lock", "uv.lock", "bun.lockb",
-    "composer.lock", "Gemfile.lock", ".ikerle.json",
+    "composer.lock", "Gemfile.lock", ".ikerle.json", ".sendo.json",
 }
 TAILLE_MAX = 1_000_000
-IGNORE_EN_LIGNE = re.compile(r"ikerle:\s*ignore\[(?P<ids>[A-K]\d{2}(?:\s*,\s*[A-K]\d{2})*)\](?P<raison>[^\n]*)")
+IGNORE_EN_LIGNE = IKERLE.ignore_en_ligne
 
 
 # ---------------------------------------------------------------------------
-# Réglages du projet (.ikerle.json)
+# Réglages du projet (.ikerle.json, .sendo.json…)
 # ---------------------------------------------------------------------------
 
 
@@ -48,22 +54,29 @@ class Reglages:
     echec_sur: Optional[str] = None
     budget_tokens: int = 20000
     erreurs: list[str] = field(default_factory=list)
+    brut: dict = field(default_factory=dict)  # tout le fichier, pour les réglages propres à un outil
+    fichier: str = ".ikerle.json"
 
     @classmethod
-    def charger(cls, racine: Path) -> "Reglages":
-        chemin = racine / ".ikerle.json"
+    def charger(cls, racine: Path, profil: Profil = IKERLE) -> "Reglages":
+        nom = profil.fichier_reglages
+        chemin = racine / nom
         if not chemin.is_file():
-            return cls()
+            return cls(fichier=nom)
         try:
             donnees = json.loads(chemin.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError) as e:
-            return cls(erreurs=[f".ikerle.json illisible : {e}"])
-        return cls(
-            exclure=list(donnees.get("exclure", [])),
-            ignorer=list(donnees.get("ignorer", [])),
-            echec_sur=donnees.get("echec_sur"),
-            budget_tokens=int(donnees.get("budget_tokens", 20000)),
-        )
+            if not isinstance(donnees, dict):
+                raise ValueError("un objet JSON est attendu")
+            return cls(
+                exclure=list(donnees.get("exclure", [])),
+                ignorer=list(donnees.get("ignorer", [])),
+                echec_sur=donnees.get("echec_sur"),
+                budget_tokens=int(donnees.get("budget_tokens", 20000)),
+                brut=donnees,
+                fichier=nom,
+            )
+        except (json.JSONDecodeError, OSError, ValueError, TypeError) as e:
+            return cls(erreurs=[f"{nom} illisible : {e}"], fichier=nom)
 
 
 # ---------------------------------------------------------------------------
@@ -88,11 +101,11 @@ def _exclu(relatif: str, motifs: list[str]) -> bool:
     return False
 
 
-def collecter(racine: Path, reglages: Reglages, seulement: Optional[set[str]] = None) -> Projet:
+def collecter(racine: Path, reglages: Reglages, seulement: Optional[set[str]] = None, profil: Profil = IKERLE) -> Projet:
     fichiers: list[Fichier] = []
     tous: list[str] = []
     for dossier, sous_dossiers, noms in os.walk(racine):
-        sous_dossiers[:] = sorted(d for d in sous_dossiers if d not in DOSSIERS_EXCLUS)
+        sous_dossiers[:] = sorted(d for d in sous_dossiers if d not in DOSSIERS_EXCLUS and d != profil.dossier)
         base = Path(dossier)
         for nom in sorted(noms):
             chemin = base / nom
@@ -135,12 +148,12 @@ def fichiers_modifies(racine: Path) -> set[str]:
 # ---------------------------------------------------------------------------
 
 
-def _ignore_en_ligne(fichier: Optional[Fichier], constat: Constat) -> tuple[bool, str]:
+def _ignore_en_ligne(fichier: Optional[Fichier], constat: Constat, motif: "re.Pattern[str]" = IGNORE_EN_LIGNE) -> tuple[bool, str]:
     if fichier is None:
         return False, ""
     for num in (constat.ligne, constat.ligne - 1):
         if 1 <= num <= len(fichier.lignes):
-            m = IGNORE_EN_LIGNE.search(fichier.lignes[num - 1])
+            m = motif.search(fichier.lignes[num - 1])
             if m and constat.regle in re.split(r"\s*,\s*", m.group("ids")):
                 raison = re.sub(r"(\*/|-->|#}|%})\s*$", "", m.group("raison")).strip(" :-—")
                 if not raison:
@@ -161,7 +174,7 @@ def _ignore_reglages(reglages: Reglages, constat: Constat, aujourd_hui: dt.date)
         raison = str(entree.get("raison", "")).strip()
         expire = str(entree.get("expire", "")).strip()
         if not raison or not expire:
-            return False, "ignore refusé : raison et date d'expiration obligatoires dans .ikerle.json"
+            return False, f"ignore refusé : raison et date d'expiration obligatoires dans {reglages.fichier}"
         try:
             date = dt.date.fromisoformat(expire)
         except ValueError:
@@ -187,6 +200,7 @@ class Resultat:
     date: str
     avertissements: list[str] = field(default_factory=list)
     tokens: int = 0
+    profil: Profil = IKERLE
 
     @property
     def ouverts(self) -> list[Constat]:
@@ -222,14 +236,15 @@ def scanner(
     seulement_modifies: bool = False,
     reglages: Optional[Reglages] = None,
     aujourd_hui: Optional[dt.date] = None,
+    profil: Profil = IKERLE,
 ) -> Resultat:
     debut = time.perf_counter()
     racine = Path(racine).resolve()
-    reglages = reglages or Reglages.charger(racine)
-    regles = regles if regles is not None else regles_actives()
+    reglages = reglages or Reglages.charger(racine, profil)
+    regles = regles if regles is not None else profil.regles_actives()
     aujourd_hui = aujourd_hui or dt.date.today()
     seulement = fichiers_modifies(racine) if seulement_modifies else None
-    projet = collecter(racine, reglages, seulement)
+    projet = collecter(racine, reglages, seulement, profil)
     avertissements = list(reglages.erreurs)
     if seulement_modifies and not seulement:
         avertissements.append("aucun fichier modifié d'après git")
@@ -258,7 +273,7 @@ def scanner(
             continue
         vus.add(c.cle())
         fichier = projet.fichier(c.chemin)
-        ignore, raison = _ignore_en_ligne(fichier, c)
+        ignore, raison = _ignore_en_ligne(fichier, c, profil.ignore_en_ligne)
         if not ignore and not raison:
             ignore, raison = _ignore_reglages(reglages, c, aujourd_hui)
         c.ignore = ignore
@@ -276,32 +291,34 @@ def scanner(
         duree=time.perf_counter() - debut,
         date=dt.datetime.now().astimezone().isoformat(timespec="seconds"),
         avertissements=avertissements,
+        profil=profil,
     )
 
 
 # ---------------------------------------------------------------------------
-# Dossier .ikerle/ : journal, historique et dernier rapport (jamais suivi par git)
+# Dossier .ikerle/ (ou .<outil>/) : journal, historique et dernier rapport (jamais suivi par git)
 # ---------------------------------------------------------------------------
 
 
-def dossier_etat(racine: Path) -> Path:
-    dossier = racine / ".ikerle"
+def dossier_etat(racine: Path, profil: Profil = IKERLE) -> Path:
+    dossier = racine / profil.dossier
     dossier.mkdir(exist_ok=True)
     gi = dossier / ".gitignore"
     if not gi.exists():
-        gi.write_text("# Créé par Ikerle : ce dossier reste sur le poste, jamais dans git.\n*\n", encoding="utf-8")
+        gi.write_text(f"# Créé par {profil.titre} : ce dossier reste sur le poste, jamais dans git.\n*\n", encoding="utf-8")
     return dossier
 
 
-def journaliser(racine: Path, action: str) -> None:
-    dossier = dossier_etat(racine)
+def journaliser(racine: Path, action: str, profil: Profil = IKERLE) -> None:
+    dossier = dossier_etat(racine, profil)
     horodatage = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     with open(dossier / "journal.log", "a", encoding="utf-8") as f:
-        f.write(f"{horodatage} ikerle {__version__} {action}\n")
+        f.write(f"{horodatage} {profil.nom} {profil.version} {action}\n")
 
 
 def enregistrer(resultat: Resultat, rapport_json: dict) -> None:
-    dossier = dossier_etat(resultat.racine)
+    profil = resultat.profil
+    dossier = dossier_etat(resultat.racine, profil)
     (dossier / "dernier-rapport.json").write_text(json.dumps(rapport_json, ensure_ascii=False, indent=2), encoding="utf-8")
     compte = resultat.compte()
     ligne = {"date": resultat.date, "score": resultat.score, **{g.libelle: compte[g] for g in Gravite}, "tokens": resultat.tokens}
@@ -309,6 +326,7 @@ def enregistrer(resultat: Resultat, rapport_json: dict) -> None:
         f.write(json.dumps(ligne, ensure_ascii=False) + "\n")
     journaliser(
         resultat.racine,
-        f"scan {resultat.nb_fichiers} fichiers, {len(resultat.ouverts)} failles ouvertes, "
-        f"{len(resultat.ignores)} ignorées, score {resultat.score}/100, {resultat.tokens} token",
+        f"scan {resultat.nb_fichiers} fichiers, {len(resultat.ouverts)} {profil.mot[1]} {profil.accorder('ouvert')}, "
+        f"{len(resultat.ignores)} {profil.accorder('ignoré')}, score {resultat.score}/100, {resultat.tokens} token",
+        profil,
     )

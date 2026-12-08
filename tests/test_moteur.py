@@ -193,3 +193,46 @@ class TestCommandes(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestProfilAutreOutil(Base):
+    """Le moteur sert aussi d'autres outils (Sendo) : nom, identifiants, réglages et dossier propres."""
+
+    def profil(self):
+        from ikerle.modeles import Gravite, Profil, Regle
+
+        def detecter(fichier):
+            for i, ligne in enumerate(fichier.lignes, 1):
+                if "TODO" in ligne:
+                    yield REGLE.constat(fichier, i, "TODO trouvé")
+
+        REGLE = Regle(id="X01", titre="TODO", gravite=Gravite.MOYENNE, owasp=(), methode="R", motif="TODO",
+                      conditions="toujours", correctif="terminer le code", detecter=detecter)
+        return Profil(nom="outil", titre="Outil", version="9.9", motif_id=r"X\d{2}", catalogue=(REGLE,),
+                      objectif=80, mot=("problème", "problèmes"), feminin=False)
+
+    def test_ignore_reglages_et_dossier_propres(self):
+        from ikerle.moteur import enregistrer
+
+        profil = self.profil()
+        self.ecrire("a.py", "x = 1  # TODO\ny = 2  # TODO  outil: ignore[X01] reporté au prochain sprint\n")
+        self.ecrire("b.py", "z = 3  # TODO  ikerle: ignore[X01] ce commentaire n'est pas celui de l'outil\n")
+        self.ecrire(".outil.json", json.dumps({"exclure": ["vendu/"]}))
+        self.ecrire("vendu/c.py", "# TODO\n")
+        resultat = scanner(self.dossier, profil=profil)
+        self.assertEqual([(c.chemin, c.ligne) for c in resultat.ouverts], [("a.py", 1), ("b.py", 1)])
+        self.assertEqual(len(resultat.ignores), 1)
+        self.assertEqual(resultat.score, 92)
+        court = rapport.court(resultat)
+        self.assertTrue(court.startswith("Outil · score 92/100 · 2 problèmes (2 moyennes)"))
+        donnees = rapport.en_json(resultat)
+        self.assertEqual((donnees["outil"], donnees["version"], donnees["objectif"]), ("outil", "9.9", 80))
+        self.assertIn("Problèmes ouverts", rapport.markdown(resultat))
+        enregistrer(resultat, donnees)
+        self.assertTrue((self.dossier / ".outil" / "dernier-rapport.json").is_file())
+        self.assertFalse((self.dossier / ".ikerle").exists())
+        self.assertIn("2 problèmes ouverts, 1 ignorés", (self.dossier / ".outil" / "journal.log").read_text(encoding="utf-8"))
+
+    def test_projet_sans_probleme(self):
+        resultat = scanner(self.dossier, profil=self.profil())
+        self.assertIn("aucun problème ouvert", rapport.court(resultat))

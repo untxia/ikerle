@@ -1,3 +1,3 @@
 """Ikerle : chercheur en sécurité pour mes agents IA et mes projets logiciels."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
