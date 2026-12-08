@@ -1,0 +1,4 @@
+{
+  "exclure": ["ikerle/regles/", "tests/"],
+  "echec_sur": "critique"
+}

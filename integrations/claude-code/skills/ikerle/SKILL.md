@@ -1,0 +1,32 @@
+---
+name: ikerle
+description: Vérifie la sécurité d'un agent IA ou d'un projet logiciel avec Ikerle (0 token). À utiliser quand on demande « vérifie la sécurité », « scanne l'agent », « audit sécurité », « y a-t-il des failles », ou avant une mise en ligne.
+---
+
+# Ikerle, chercheur en sécurité
+
+Ikerle analyse le projet sans IA et rend une ligne par faille. Ne lis jamais tout le dépôt : ouvre seulement les lignes signalées.
+
+## Choisir la commande
+
+| Demande | Commande |
+| --- | --- |
+| « vérifie la sécurité », pendant le code | `ikerle scan --changed` |
+| audit complet, avant mise en ligne | `ikerle scan . --echec-sur elevee` |
+| rapport à lire ou à partager | `ikerle scan . --format markdown --sortie .ikerle/rapport.md` |
+| liste des vérifications | `ikerle regles` |
+| montrer ce qu'Ikerle détecte | `ikerle demo` |
+
+Si `ikerle` n'est pas installé, utiliser `python -m ikerle` depuis le dépôt Ikerle, ou `pip install -e <chemin vers ikerle>`.
+
+## Après le scan
+
+1. Lis le rapport court. Chaque ligne : `GRAVITÉ ID fichier:ligne faille → correctif`.
+2. Pour chaque faille, ouvre seulement `fichier:ligne` (quelques lignes autour), explique la faille en une phrase et propose le correctif.
+3. **Ne modifie aucun fichier sans l'accord explicite de l'utilisateur.** Ikerle détecte et propose ; l'utilisateur valide.
+4. Une clé exposée (A01, A02, A03) : dire d'abord de la révoquer et la régénérer, puis seulement de nettoyer le code et l'historique git.
+5. Les lignes `[à vérifier]` sont des heuristiques : confirme en lisant le code avant de conclure.
+6. Une alerte justifiée s'ignore avec `# ikerle: ignore[ID] raison` sur la ligne, ou dans `.ikerle.json` avec une date d'expiration.
+7. Après un correctif accepté et appliqué, relance `ikerle scan --changed` pour vérifier.
+
+Ne jamais recopier un secret dans la conversation : Ikerle les masque déjà (`sk-ant-…a4f2`).
