@@ -7,7 +7,7 @@ import re
 from typing import Iterator
 
 from ..analyse import (
-    a_kwargs_etoile, appels, chaine_dynamique, chercher, contient, est_litteral, mot_cle, nom_appel, noms_dans,
+    appels, chaine_dynamique, chercher, est_litteral, mot_cle, nom_appel, noms_dans,
     texte_entre_parentheses, utilise_llm,
 )
 from ..modeles import Confiance, Constat, Fichier, Gravite, Projet, Regle
@@ -366,7 +366,7 @@ def _c09(projet: Projet) -> Iterator[Constat]:
             if not utilisateurs:
                 yield C09.constat(f, 1, "image Docker sans directive USER : l'agent tourne en root")
             elif utilisateurs[-1].split(":")[0] in ("root", "0"):
-                ligne = max(i for i, l in enumerate(f.lignes, 1) if re.match(r"\s*USER\s+", l, re.IGNORECASE))
+                ligne = max(i for i, texte in enumerate(f.lignes, 1) if re.match(r"\s*USER\s+", texte, re.IGNORECASE))
                 yield C09.constat(f, ligne, "l'image Docker se termine en USER root")
         if not (nom.startswith(("dockerfile", "docker-compose", "compose", "makefile", "devcontainer")) or f.extension in {".yml", ".yaml", ".sh", ".ps1", ".bat"}):
             continue

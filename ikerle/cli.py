@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 from typing import Optional
 
 from . import __version__, demo, rapport
 from .modeles import Gravite
-from .moteur import Reglages, enregistrer, journaliser, scanner
+from .moteur import Reglages, enregistrer, scanner
 from .regles import CATALOGUE, FAMILLES
 
 PREVUES = {

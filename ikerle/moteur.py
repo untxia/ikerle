@@ -139,7 +139,7 @@ def fichiers_modifies(racine: Path) -> set[str]:
         except (OSError, subprocess.SubprocessError):
             continue
         if r.returncode == 0:
-            resultat.update(l.strip() for l in r.stdout.splitlines() if l.strip())
+            resultat.update(s.strip() for s in r.stdout.splitlines() if s.strip())
     return resultat
 
 

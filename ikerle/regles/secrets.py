@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 from typing import Iterator
 
-from ..analyse import chercher, contient, entropie, masquer, premiere_ligne_appel_llm, ressemble_faux_exemple, utilise_llm, est_code_client
+from ..analyse import chercher, entropie, masquer, ressemble_faux_exemple, utilise_llm, est_code_client
 from ..modeles import Confiance, Constat, Fichier, Gravite, Projet, Regle
 from ._prompts import prompts_systeme
 

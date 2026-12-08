@@ -16,3 +16,9 @@ ikerle = "ikerle.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["ikerle*"]
+
+[tool.ruff]
+line-length = 140
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
