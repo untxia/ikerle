@@ -36,3 +36,7 @@ python -m ikerle demo                       # porte de la phase 1
 python -m ikerle scan chemin/du/projet      # rapport court, 0 token
 python -m ikerle regles --toutes            # catalogue des 67 vérifications
 ```
+
+## Installation dans un projet
+
+`ikerle/installation.py` (plan commun : montré d'abord, écrit seulement par `appliquer()`, jamais d'écrasement, aucun chemin hors du projet) sert à `sendo init` et servira à `ikerle init` (phase 2, à valider).
