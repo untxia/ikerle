@@ -182,8 +182,11 @@ class TestInit(Base):
         self.assertEqual((self.dossier / ".git/hooks/pre-commit").read_text(encoding="utf-8"), "#!/bin/sh\nnpm run lint\n")
 
     def test_workflow_epingle(self):
-        texte = demarrage.workflow("1.2.3")
+        texte = demarrage.workflow("v1.2.3")
         self.assertIn("ikerle@v1.2.3", texte)
+        sha = "0123456789abcdef0123456789abcdef01234567"
+        self.assertIn(f"ikerle@{sha}", demarrage.workflow(sha))
+        self.assertRegex(demarrage.reference_publiee(), r"^([0-9a-f]{40}|v\d+\.\d+\.\d+)$")
         self.assertIn("security-events: write", texte)
         self.assertIn("upload-sarif@v3", texte)
 

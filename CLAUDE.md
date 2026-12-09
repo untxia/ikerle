@@ -44,4 +44,12 @@ python -m ikerle regles --toutes            # catalogue des 67 vérifications
 
 ## Réseau
 
-Seul `ikerle deps` sort sur le réseau (api.osv.dev, noms et versions de paquets). `ikerle scan` reste hors ligne : E07 relit `.ikerle/cache-osv.json`. Les tests utilisent un faux transport. La GitHub Action pointe sur une étiquette `v<version>` du dépôt : en publier une à chaque version.
+Seul `ikerle deps` sort sur le réseau (api.osv.dev, noms et versions de paquets). `ikerle scan` reste hors ligne : E07 relit `.ikerle/cache-osv.json`. Les tests utilisent un faux transport. La GitHub Action générée par `ikerle init` installe Ikerle à l'empreinte du commit installé s'il est déjà poussé (immuable), sinon à l'étiquette `v<version>`.
+
+## Sécurité (Ikerle)
+
+- Vérifier la sécurité avec Ikerle (0 token) : `ikerle scan --changed` pendant le code, `ikerle scan . --echec-sur elevee` avant une mise en ligne.
+- Lire seulement les lignes signalées par le rapport court ; ne jamais recopier un secret (Ikerle les masque).
+- Aucun correctif appliqué sans mon accord. Une clé exposée se révoque d'abord, le code et l'historique se nettoient ensuite.
+- Ne jamais lire `.env` ni `~/.ssh`. Une alerte ignorée a une raison et une date d'expiration (`.ikerle.json`).
+- Le hook pre-commit bloque les failles critiques ; ne pas le contourner avec `--no-verify`.

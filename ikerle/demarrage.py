@@ -46,7 +46,21 @@ def contenu_hook() -> str:
     return HOOK % {"depot": DEPOT, "commande": COMMANDE_HOOK}
 
 
-def workflow(version: str = __version__) -> str:
+def reference_publiee() -> str:
+    """Empreinte du commit d'Ikerle installé s'il est déjà poussé (immuable), sinon l'étiquette ``v<version>``."""
+    dossier = Path(__file__).resolve().parent.parent
+    try:
+        sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=dossier, capture_output=True, text=True, timeout=20)
+        distant = subprocess.run(["git", "branch", "-r", "--contains", "HEAD"], cwd=dossier, capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return f"v{__version__}"
+    if sha.returncode == 0 and distant.returncode == 0 and distant.stdout.strip():
+        return sha.stdout.strip()
+    return f"v{__version__}"
+
+
+def workflow(reference: Optional[str] = None, version: str = __version__) -> str:
+    reference = reference or reference_publiee()
     return f"""# Créé par ikerle init : scan de sécurité à chaque push et pull request (0 token).
 # Les failles apparaissent dans l'onglet Security du dépôt ; une faille critique fait échouer la vérification.
 name: ikerle
@@ -67,7 +81,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Installer Ikerle {version}
-        run: pip install "ikerle @ git+{DEPOT}@v{version}"
+        run: pip install "ikerle @ git+{DEPOT}@{reference}"
       - name: Failles connues des dépendances (OSV.dev)
         continue-on-error: true
         run: ikerle deps . --format court

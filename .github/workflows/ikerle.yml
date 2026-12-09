@@ -1,0 +1,32 @@
+# Créé par ikerle init : scan de sécurité à chaque push et pull request (0 token).
+# Les failles apparaissent dans l'onglet Security du dépôt ; une faille critique fait échouer la vérification.
+name: ikerle
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+  actions: read
+  security-events: write
+jobs:
+  ikerle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Installer Ikerle 0.3.0
+        run: pip install "ikerle @ git+https://github.com/untxia/ikerle@0dfa5d17d669798358b312b2cde901d3646962c6"
+      - name: Failles connues des dépendances (OSV.dev)
+        continue-on-error: true
+        run: ikerle deps . --format court
+      - name: Scan
+        run: ikerle scan . --format sarif --sortie ikerle.sarif --echec-sur critique
+      - name: Envoyer les alertes à l'onglet Security
+        if: always() && hashFiles('ikerle.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: ikerle.sarif
+          category: ikerle
