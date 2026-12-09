@@ -1,14 +1,17 @@
-"""``ikerle demo`` : crée un faux projet vulnérable, le scanne et vérifie la porte de la phase 1."""
+"""``ikerle demo`` : crée un faux projet vulnérable, le scanne et vérifie les portes des phases 1 et 2."""
 
 from __future__ import annotations
 
+import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import faux_secrets
+from . import demarrage, faux_secrets, rapport
 from .modeles import Gravite
 from .moteur import Reglages, Resultat, scanner
 from .regles import regles_actives
@@ -31,10 +34,70 @@ class BilanDemo:
     manquees: list[str]
     faux_positifs_critiques: list[str]
     duree: float
+    hook: dict = field(default_factory=dict)  # porte de la phase 2 : commit bloqué, commit accepté
+    sarif: list[str] = field(default_factory=list)  # défauts du SARIF (vide si valide)
+
+    @property
+    def porte_phase_1(self) -> bool:
+        return not self.manquees and not self.faux_positifs_critiques and self.duree < DUREE_MAX
+
+    @property
+    def porte_phase_2(self) -> bool:
+        return self.hook.get("bloque") is True and self.hook.get("accepte") is True and not self.sarif
 
     @property
     def porte_franchie(self) -> bool:
-        return not self.manquees and not self.faux_positifs_critiques and self.duree < DUREE_MAX
+        return self.porte_phase_1 and self.porte_phase_2
+
+
+def verifier_sarif(donnees: dict) -> list[str]:
+    """Contrôle de structure SARIF 2.1.0 (ce que GitHub exige pour l'onglet Security)."""
+    defauts = []
+    if donnees.get("version") != "2.1.0" or not donnees.get("runs"):
+        return ["version 2.1.0 ou runs absents"]
+    run = donnees["runs"][0]
+    regles = run.get("tool", {}).get("driver", {}).get("rules", [])
+    for r in run.get("results", []):
+        i = r.get("ruleIndex", -1)
+        if not 0 <= i < len(regles) or regles[i]["id"] != r.get("ruleId"):
+            defauts.append(f"ruleIndex incohérent pour {r.get('ruleId')}")
+        if r.get("level") not in ("error", "warning", "note"):
+            defauts.append(f"niveau invalide pour {r.get('ruleId')}")
+        lieu = (r.get("locations") or [{}])[0].get("physicalLocation", {})
+        if not lieu.get("artifactLocation", {}).get("uri") or lieu.get("region", {}).get("startLine", 0) < 1:
+            defauts.append(f"emplacement invalide pour {r.get('ruleId')}")
+    for r in regles:
+        if not r.get("properties", {}).get("security-severity"):
+            defauts.append(f"security-severity absente pour {r['id']}")
+    return defauts
+
+
+def essayer_hook(dossier: Path) -> dict:
+    """Vrai dépôt git, ``ikerle init --appliquer``, puis deux vrais commits : une clé en dur, puis le code corrigé."""
+    if not shutil.which("git"):
+        return {"erreur": "git absent"}
+    dossier.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    racine_ikerle = str(Path(__file__).resolve().parent.parent)
+    env["PYTHONPATH"] = racine_ikerle + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    chemin_python = str(Path(sys.executable).parent)
+    env["PATH"] = chemin_python + os.pathsep + env.get("PATH", "")
+    git = ["git", "-c", "user.email=demo@ikerle.example", "-c", "user.name=ikerle demo", "-c", "commit.gpgsign=false"]
+
+    def lancer(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([*git, *args], cwd=dossier, capture_output=True, text=True, env=env, timeout=120)
+
+    lancer("init", "-q")
+    demarrage.plan(dossier).appliquer()
+    valeurs = faux_secrets.generer()
+    (dossier / "agent.py").write_text(faux_secrets.remplir('import anthropic\nclient = anthropic.Anthropic(api_key="{{CLE_ANTHROPIC}}")\n', valeurs), encoding="utf-8")
+    lancer("add", "-A")
+    bloque = lancer("commit", "-q", "-m", "clé en dur")
+    (dossier / "agent.py").write_text('import os, anthropic\nclient = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])\n', encoding="utf-8")
+    lancer("add", "-A")
+    accepte = lancer("commit", "-q", "-m", "clé lue dans l'environnement")
+    return {"bloque": bloque.returncode != 0 and "Commit bloqué par Ikerle" in bloque.stderr,
+            "accepte": accepte.returncode == 0, "message": (bloque.stdout + bloque.stderr).strip()}
 
 
 def construire(dossier: Path) -> None:
@@ -51,7 +114,24 @@ def construire(dossier: Path) -> None:
     )
 
 
+def _fusionner(resultats: list[tuple[str, Resultat]], racine: Path) -> Resultat:
+    """Un seul résultat pour la démo : chaque règle est scannée dans son propre dossier, chemins préfixés par l'ID."""
+    constats = []
+    for prefixe, r in resultats:
+        for c in r.constats:
+            c.chemin = f"{prefixe}/{c.chemin}"
+            constats.append(c)
+    constats.sort(key=lambda c: (-c.gravite.rang, c.chemin, c.ligne, c.regle))
+    premier = resultats[0][1]
+    return Resultat(
+        racine=racine, constats=constats, nb_fichiers=sum(r.nb_fichiers for _, r in resultats),
+        regles_appliquees=premier.regles_appliquees, duree=sum(r.duree for _, r in resultats), date=premier.date,
+        avertissements=sorted({a for _, r in resultats for a in r.avertissements}),
+    )
+
+
 def lancer(dossier: Path | None = None, garder: bool = False) -> BilanDemo:
+    """Chaque règle a son petit projet (vulnerable/<ID>, sain/<ID>) : les règles de portée projet ne se mélangent pas."""
     debut = time.perf_counter()
     temporaire = dossier is None
     dossier = Path(tempfile.mkdtemp(prefix="ikerle-demo-")) if dossier is None else dossier
@@ -59,8 +139,9 @@ def lancer(dossier: Path | None = None, garder: bool = False) -> BilanDemo:
     try:
         construire(dossier)
         reglages = Reglages()
-        vulnerable = scanner(dossier / "vulnerable", reglages=reglages)
-        sain = scanner(dossier / "sain", reglages=reglages)
+        ids = [r.id for r in regles_actives()]
+        vulnerable = _fusionner([(i, scanner(dossier / "vulnerable" / i, reglages=reglages)) for i in ids], dossier / "vulnerable")
+        sain = _fusionner([(i, scanner(dossier / "sain" / i, reglages=reglages)) for i in ids], dossier / "sain")
         manquees = []
         for regle in regles_actives():
             if not any(c.regle == regle.id and c.chemin.startswith(f"{regle.id}/") for c in vulnerable.constats):
@@ -68,7 +149,10 @@ def lancer(dossier: Path | None = None, garder: bool = False) -> BilanDemo:
         faux_positifs = [
             f"{c.regle} {c.chemin}:{c.ligne}" for c in sain.constats if c.gravite == Gravite.CRITIQUE
         ]
-        return BilanDemo(dossier, vulnerable, sain, manquees, faux_positifs, time.perf_counter() - debut)
+        duree = time.perf_counter() - debut
+        hook = essayer_hook(dossier / "depot-git")
+        defauts = verifier_sarif(rapport.sarif(vulnerable))
+        return BilanDemo(dossier, vulnerable, sain, manquees, faux_positifs, duree, hook, defauts)
     finally:
         if temporaire and not garder:
             shutil.rmtree(dossier, ignore_errors=True)

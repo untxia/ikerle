@@ -24,12 +24,12 @@ class TestCatalogue(unittest.TestCase):
         self.assertEqual({r.famille for r in CATALOGUE}, set(FAMILLES))
         self.assertEqual(len({r.id for r in CATALOGUE}), 67)
 
-    def test_familles_de_la_phase_1_actives(self):
+    def test_familles_des_phases_1_et_2_actives(self):
         actives = {r.famille for r in regles_actives()}
-        self.assertEqual(actives, set("ABCDHI"))
+        self.assertEqual(actives, set("ABCDEFGHI"))
         for r in CATALOGUE:
-            if r.famille in "ABCDHI" and r.methode != "T":
-                self.assertTrue(r.active, f"{r.id} devrait être active en phase 1")
+            if r.famille in "ABCDEFGHI" and r.methode != "T":
+                self.assertTrue(r.active, f"{r.id} devrait être active (phases 1 et 2)")
 
     def test_champs_obligatoires(self):
         for r in regles_actives():

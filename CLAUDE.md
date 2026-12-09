@@ -4,8 +4,9 @@ Chercheur en sécurité pour mes agents IA et mes projets logiciels. Le cahier d
 
 ## État
 
-- Phase 1 (socle) livrée : moteur, familles A, B, C, D, H, I (32 règles actives), rapport court, Markdown et JSON, `ikerle demo`.
-- Phases suivantes : 2 configs et CI (E, F, G, OSV.dev, hook, GitHub Action, SARIF), 3 triage IA, 4 tests d'attaque, 5 veille et liens avec Zaindari et Buruzagi.
+- Phase 1 (socle) livrée : moteur, familles A, B, C, D, H, I, rapport court, Markdown et JSON, `ikerle demo`.
+- Phase 2 (configs et CI) livrée : familles E, F, G (54 règles actives), `ikerle deps` (OSV.dev), SARIF, `ikerle init` (hook pre-commit, GitHub Action, deny .env et ~/.ssh, skill, section CLAUDE.md). La démo vérifie la porte : vrai `git commit` bloqué par le hook, SARIF valide.
+- Phases suivantes : 3 triage IA, 4 tests d'attaque, 5 veille et liens avec Zaindari et Buruzagi.
 - Ne pas commencer une phase avant que la précédente ait passé sa porte et que je l'aie validée.
 
 ## Moteur partagé avec Sendo
@@ -32,11 +33,15 @@ Chaque règle est un objet `Regle` dans `ikerle/regles/<famille>.py` avec : iden
 
 ```bash
 python -m unittest discover -s tests -t .   # tests (Python 3.11+)
-python -m ikerle demo                       # porte de la phase 1
+python -m ikerle demo                       # portes des phases 1 et 2
 python -m ikerle scan chemin/du/projet      # rapport court, 0 token
 python -m ikerle regles --toutes            # catalogue des 67 vérifications
 ```
 
 ## Installation dans un projet
 
-`ikerle/installation.py` (plan commun : montré d'abord, écrit seulement par `appliquer()`, jamais d'écrasement, aucun chemin hors du projet) sert à `sendo init` et servira à `ikerle init` (phase 2, à valider).
+`ikerle/installation.py` (plan commun : montré d'abord, écrit seulement par `appliquer()`, jamais d'écrasement, aucun chemin hors du projet) sert à `sendo init` et à `ikerle init` (`ikerle/demarrage.py`).
+
+## Réseau
+
+Seul `ikerle deps` sort sur le réseau (api.osv.dev, noms et versions de paquets). `ikerle scan` reste hors ligne : E07 relit `.ikerle/cache-osv.json`. Les tests utilisent un faux transport. La GitHub Action pointe sur une étiquette `v<version>` du dépôt : en publier une à chaque version.

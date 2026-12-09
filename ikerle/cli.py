@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from . import __version__, demo, rapport
+from . import __version__, demarrage, demo, osv, rapport
+from .configs import dependances_verrouillees
 from .modeles import Gravite
-from .moteur import Reglages, enregistrer, scanner
-from .regles import CATALOGUE, FAMILLES
+from .moteur import Reglages, collecter, dossier_etat, enregistrer, journaliser, scanner
+from .regles import CATALOGUE, FAMILLES, PAR_ID
+from .regles.mcp import FICHIER_EMPREINTES, empreintes
 
+FORMATS = ["court", "markdown", "json", "sarif"]
 PREVUES = {
-    "init": (2, "installe réglages, hook, GitHub Action, skill et section CLAUDE.md"),
     "sonde": (4, "campagne d'attaque contrôlée"),
-    "deps": (2, "failles connues des dépendances (OSV.dev)"),
     "veille": (5, "nouvelles menaces, règles proposées"),
     "corrige": (5, "prépare le correctif d'une faille, pour validation"),
 }
@@ -50,14 +53,85 @@ def cmd_scan(args: argparse.Namespace) -> int:
         print(texte)
     if not args.sans_ecriture:
         enregistrer(resultat, rapport.en_json(resultat))
+        enregistrer_empreintes(racine, reglages, args.approuver_mcp)
     seuil = _seuil(args.echec_sur or reglages.echec_sur)
     return 1 if resultat.echoue(seuil) else 0
+
+
+def enregistrer_empreintes(racine: Path, reglages: Reglages, approuver: bool = False) -> None:
+    """Empreintes des serveurs MCP (E02) : enregistrées au premier scan, remplacées seulement avec --approuver-mcp."""
+    chemin = racine / ".ikerle" / FICHIER_EMPREINTES
+    if chemin.exists() and not approuver:
+        return
+    actuelles = empreintes(collecter(racine, reglages))
+    if not actuelles and not chemin.exists():
+        return
+    donnees = {"date": datetime.now().astimezone().isoformat(timespec="seconds"), "empreintes": actuelles}
+    (dossier_etat(racine) / FICHIER_EMPREINTES).write_text(json.dumps(donnees, ensure_ascii=False, indent=1), encoding="utf-8")
+    if approuver:
+        journaliser(racine, f"empreintes MCP approuvées : {len(actuelles)} serveur(s)")
+        print(f"Empreintes de {len(actuelles)} serveur(s) MCP approuvées (E02).")
+
+
+def cmd_deps(args: argparse.Namespace) -> int:
+    racine = Path(args.dossier).resolve()
+    if not racine.is_dir():
+        print(f"ikerle : dossier introuvable : {racine}", file=sys.stderr)
+        return 2
+    reglages = Reglages.charger(racine)
+    deps = dependances_verrouillees(collecter(racine, reglages))
+    if not deps:
+        print("Aucune version exacte trouvée (package-lock.json, poetry.lock, uv.lock, requirements*.txt avec ==) : rien à vérifier.")
+        return 0
+    if args.hors_ligne:
+        cache = osv.lire_cache(racine)
+        print(f"Hors ligne : cache OSV.dev du {str(cache.get('date', 'jamais'))[:10]}.")
+    else:
+        try:
+            paquets = osv.interroger(deps)
+        except OSError as e:
+            print(f"ikerle : {e}. Le dernier cache reste utilisé ; relancer depuis un poste ou une GitHub Action qui joint api.osv.dev.", file=sys.stderr)
+            return 2
+        osv.ecrire_cache(racine, paquets, dossier_etat(racine))
+        touches = sum(1 for v in paquets.values() if v)
+        journaliser(racine, f"deps {len(deps)} dépendances interrogées sur OSV.dev, {touches} avec faille connue")
+        print(f"{len(deps)} dépendances interrogées sur OSV.dev (noms et versions seulement), {touches} avec au moins une faille connue.")
+    resultat = scanner(racine, regles=[PAR_ID["E07"]], reglages=reglages)
+    print(rapport.rendre(resultat, args.format))
+    return 1 if resultat.echoue(_seuil(args.echec_sur)) else 0
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    racine = Path(args.dossier).resolve()
+    if not racine.is_dir():
+        print(f"ikerle : dossier introuvable : {racine}", file=sys.stderr)
+        return 2
+    plan = demarrage.plan(racine)
+    print(f"Ikerle init · {racine.name}")
+    print("\n".join(plan.lignes()))
+    if not plan.a_faire:
+        print("Rien à créer : tout est déjà en place.")
+        return 0
+    if not args.appliquer:
+        print(f"Rien n'est écrit. Pour créer les lignes « + » (aucun fichier existant n'est écrasé) : ikerle init {args.dossier} --appliquer")
+        return 0
+    ecrits = plan.appliquer()
+    print(f"Écrit : {', '.join(ecrits)}")
+    journaliser(racine, f"init : {', '.join(ecrits)}")
+    if args.sans_scan:
+        return 0
+    reglages = Reglages.charger(racine)
+    resultat = scanner(racine, reglages=reglages)
+    enregistrer(resultat, rapport.en_json(resultat))
+    enregistrer_empreintes(racine, reglages)
+    print("Premier scan : " + rapport.court(resultat).splitlines()[0])
+    return 0
 
 
 def cmd_rapport(args: argparse.Namespace) -> int:
     racine = Path(args.dossier).resolve()
     chemin = racine / ".ikerle" / "dernier-rapport.json"
-    if args.format == "json" and chemin.is_file():
+    if args.format == "json" and chemin.is_file() and not args.recalculer:
         print(chemin.read_text(encoding="utf-8"))
         return 0
     # Les autres formats sont recalculés : un scan coûte 0 token.
@@ -94,6 +168,13 @@ def cmd_demo(args: argparse.Namespace) -> int:
     print(f"                      {len(bilan.faux_positifs_critiques)} faux positif critique sur le projet sain"
           + (f" ({'; '.join(bilan.faux_positifs_critiques)})" if bilan.faux_positifs_critiques else ""))
     print(f"                      {bilan.duree:.2f} s (limite {demo.DUREE_MAX:.0f} s)")
+    if "erreur" in bilan.hook:
+        print(f"Porte de la phase 2 : hook non essayé ({bilan.hook['erreur']})")
+    else:
+        print(f"Porte de la phase 2 : commit avec une clé en dur {'bloqué par le hook' if bilan.hook.get('bloque') else 'NON bloqué'}"
+              + ("" if bilan.hook.get("bloque") else f" ({bilan.hook.get('message', '')[:200]})"))
+        print(f"                      commit corrigé {'accepté' if bilan.hook.get('accepte') else 'refusé'}")
+    print("                      SARIF 2.1.0 " + ("valide pour l'onglet Security" if not bilan.sarif else f"invalide : {'; '.join(bilan.sarif[:3])}"))
     print("Porte franchie." if bilan.porte_franchie else "Porte NON franchie.")
     if args.garder or dossier is not None:
         print(f"Projet de démonstration conservé dans {bilan.dossier}")
@@ -106,6 +187,21 @@ def cmd_prevue(args: argparse.Namespace) -> int:
     return 2
 
 
+def _commandes_phase_2(sous: argparse._SubParsersAction) -> None:
+    i = sous.add_parser("init", help="installe réglages, hook, GitHub Action, skill et section CLAUDE.md (plan montré d'abord)")
+    i.add_argument("dossier", nargs="?", default=".")
+    i.add_argument("--appliquer", action="store_true", help="créer les fichiers proposés (sans rien écraser)")
+    i.add_argument("--sans-scan", action="store_true", help="ne pas lancer le premier scan après --appliquer")
+    i.set_defaults(fonction=cmd_init)
+
+    d = sous.add_parser("deps", help="failles connues des dépendances (OSV.dev)")
+    d.add_argument("dossier", nargs="?", default=".")
+    d.add_argument("--hors-ligne", action="store_true", help="n'utiliser que le dernier cache, sans réseau")
+    d.add_argument("--format", choices=FORMATS, default="court")
+    d.add_argument("--echec-sur", choices=["critique", "elevee", "moyenne", "faible"], help="code de sortie 1 à partir de cette gravité")
+    d.set_defaults(fonction=cmd_deps)
+
+
 def analyseur() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ikerle", description="Ikerle, chercheur en sécurité des agents IA. Règles fixes d'abord : 0 token.")
     p.add_argument("--version", action="version", version=f"ikerle {__version__}")
@@ -114,25 +210,29 @@ def analyseur() -> argparse.ArgumentParser:
     s = sous.add_parser("scan", help="analyse code et configurations (0 token)")
     s.add_argument("dossier", nargs="?", default=".")
     s.add_argument("--changed", action="store_true", help="seulement les fichiers modifiés (git)")
-    s.add_argument("--format", choices=["court", "markdown", "json"], default="court")
+    s.add_argument("--format", choices=FORMATS, default="court")
     s.add_argument("--sortie", help="écrire le rapport dans ce fichier")
     s.add_argument("--echec-sur", choices=["critique", "elevee", "moyenne", "faible"], help="code de sortie 1 à partir de cette gravité")
     s.add_argument("--ia", choices=["ollama", "haiku"], help="triage IA des cas douteux (phase 3)")
     s.add_argument("--budget", type=int, default=20000, help="plafond de tokens par scan (phase 3)")
     s.add_argument("--sans-ecriture", action="store_true", help="ne rien écrire dans .ikerle/")
+    s.add_argument("--approuver-mcp", action="store_true", help="enregistrer l'état actuel des serveurs MCP comme approuvé (E02)")
     s.set_defaults(fonction=cmd_scan)
 
-    r = sous.add_parser("rapport", help="rapport court, Markdown ou JSON")
+    r = sous.add_parser("rapport", help="rapport court, Markdown, JSON ou SARIF")
     r.add_argument("dossier", nargs="?", default=".")
-    r.add_argument("--format", choices=["court", "markdown", "json"], default="court")
+    r.add_argument("--format", choices=FORMATS, default="court")
+    r.add_argument("--recalculer", action="store_true", help="refaire le scan même si un rapport JSON existe")
     r.set_defaults(fonction=cmd_rapport)
+
+    _commandes_phase_2(sous)
 
     g = sous.add_parser("regles", help="liste les vérifications et leurs références OWASP")
     g.add_argument("--famille", help="une seule famille (A à K)")
     g.add_argument("--toutes", action="store_true", help="inclure les vérifications des phases suivantes")
     g.set_defaults(fonction=cmd_regles)
 
-    d = sous.add_parser("demo", help="crée un faux projet vulnérable et le scanne")
+    d = sous.add_parser("demo", help="crée un faux projet vulnérable, le scanne et essaie le hook (portes des phases 1 et 2)")
     d.add_argument("--dossier", help="créer le projet ici au lieu d'un dossier temporaire")
     d.add_argument("--garder", action="store_true", help="conserver le projet de démonstration")
     d.set_defaults(fonction=cmd_demo)

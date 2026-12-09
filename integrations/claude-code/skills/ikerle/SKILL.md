@@ -14,6 +14,9 @@ Ikerle analyse le projet sans IA et rend une ligne par faille. Ne lis jamais tou
 | « vérifie la sécurité », pendant le code | `ikerle scan --changed` |
 | audit complet, avant mise en ligne | `ikerle scan . --echec-sur elevee` |
 | rapport à lire ou à partager | `ikerle scan . --format markdown --sortie .ikerle/rapport.md` |
+| failles connues des dépendances | `ikerle deps .` (réseau : OSV.dev ; `--hors-ligne` sinon) |
+| installer Ikerle dans un projet | `ikerle init .` (montre le plan) ; `--appliquer` seulement après l'accord de l'utilisateur |
+| un serveur MCP a changé (E02) et l'utilisateur a relu le changement | `ikerle scan . --approuver-mcp` |
 | liste des vérifications | `ikerle regles` |
 | montrer ce qu'Ikerle détecte | `ikerle demo` |
 

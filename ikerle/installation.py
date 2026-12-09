@@ -1,6 +1,6 @@
 """Plan d'installation dans un projet : ce qui serait créé, montré d'abord, écrit seulement sur validation.
 
-Commun aux outils du moteur (``sendo init``, plus tard ``ikerle init``). Règles fixes :
+Commun aux outils du moteur (``sendo init``, ``ikerle init``). Règles fixes :
 
 - rien n'est écrit sans ``appliquer()`` (la commande ne l'appelle qu'avec ``--appliquer``) ;
 - un fichier existant n'est jamais écrasé ; une section balisée est seulement ajoutée à la fin, une seule fois ;
@@ -27,6 +27,7 @@ class Ajout:
     mode: str = CREER
     marque: str = ""
     entete: str = ""  # début du fichier s'il faut le créer pour y ajouter la section
+    executable: bool = False  # hook git : rendu exécutable après création
 
 
 @dataclass
@@ -78,5 +79,7 @@ class Plan:
                     contenu = ajout.entete.rstrip("\n") + "\n\n" + contenu
                 with open(cible, "x", encoding="utf-8", newline="\n") as f:  # « x » : échoue plutôt que d'écraser
                     f.write(contenu)
+                if ajout.executable:
+                    cible.chmod(cible.stat().st_mode | 0o111)  # sans effet sous Windows, où git lance les hooks avec sh
             ecrits.append(ajout.chemin)
         return ecrits

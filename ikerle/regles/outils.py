@@ -31,7 +31,7 @@ def manipule_agent(fichier: Fichier) -> bool:
 OUTIL_SENSIBLE = re.compile(
     r"(?i)(?:def\s+|name[\"']?\s*[:=]\s*[\"']|tool\(\s*[\"']|server\.tool\(\s*[\"'])"
     r"(?P<nom>\w*(send_?(e?mail|message|sms|mail)|envoyer_\w+|delete|supprimer|remove|drop|pay|payer|payment|paiement|transfer|"
-    r"virement|refund|deploy|deployer|publish|publier|post_to|tweet|write_?file|ecrire_fichier|rm_|purge|charge_card)\w*)"
+    r"virement|refund|deploy|deployer|publish|publier|post_to|tweet|write_?file|ecrire_fichier|(?<![A-Za-z])rm_|purge|charge_card)\w*)"
 )
 CONFIRMATION = re.compile(
     r"(?i)(confirm|confirmation|approv|validation_humaine|human_in_the_loop|human-in-the-loop|requires?_approval|"

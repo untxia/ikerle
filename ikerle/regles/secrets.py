@@ -404,7 +404,7 @@ def _a08(fichier: Fichier, projet: Projet) -> Iterator[Constat]:
     if not projet.zaindari_present:
         for libelle, motif in SECRETS_CONNUS:
             for ligne, m in chercher(fichier, motif):
-                if ligne not in vus:
+                if ligne not in vus and not ressemble_faux_exemple(m.group(0)):
                     vus.add(ligne)
                     yield A08.constat(
                         fichier, ligne, f"{libelle} écrite en dur ({masquer(m.group(0))}), scan de base sans Zaindari",

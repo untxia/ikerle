@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..modeles import Regle
-from . import a_venir, couts, fuite, injection, outils, secrets, sorties
+from . import a_venir, claude_code, couts, dependances, donnees, fuite, injection, mcp, outils, secrets, sorties
 
 FAMILLES = {
     "A": "Secrets et identités des agents",
@@ -20,7 +20,8 @@ FAMILLES = {
 }
 
 CATALOGUE: list[Regle] = sorted(
-    secrets.REGLES + injection.REGLES + outils.REGLES + sorties.REGLES + fuite.REGLES + couts.REGLES + a_venir.REGLES,
+    secrets.REGLES + injection.REGLES + outils.REGLES + sorties.REGLES + fuite.REGLES + couts.REGLES
+    + mcp.REGLES + dependances.REGLES + claude_code.REGLES + donnees.REGLES + a_venir.REGLES,
     key=lambda r: r.id,
 )
 PAR_ID: dict[str, Regle] = {r.id: r for r in CATALOGUE}
