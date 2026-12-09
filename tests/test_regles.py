@@ -98,6 +98,13 @@ class TestCasLimites(unittest.TestCase):
     def test_c03_commande_constante(self):
         self.assertEqual(self._constats("C03", {"a.py": "import os\nos.system('clear')\n"}), [])
 
+    def test_c04_fichier_du_module_et_dossier_temporaire(self):
+        entete = "import anthropic, tempfile\nfrom pathlib import Path\nclient = anthropic.Anthropic()\n"
+        sains = entete + 'TARIFS = Path(__file__).with_name("tarifs.json")\nDOSSIER = Path(tempfile.mkdtemp(prefix="x-"))\n'
+        self.assertEqual(self._constats("C04", {"agent.py": sains}), [])
+        melange = entete + "def lire(nom_fichier: str):\n    return open(Path(__file__).parent / nom_fichier).read()\n"
+        self.assertTrue(self._constats("C04", {"agent.py": melange}), "un nom de fichier venu de l'agent reste signalé")
+
     def test_c06_gabarit_sql_etiquete(self):
         code = "import postgres from 'postgres';\nconst sql = postgres();\nconst r = await sql`SELECT * FROM clients WHERE id = ${id}`;\n"
         self.assertEqual(self._constats("C06", {"db.ts": code}), [])

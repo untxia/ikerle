@@ -149,6 +149,8 @@ C03 = Regle(
 
 FICHIERS_PY = {"open", "Path", "pathlib.Path", "os.remove", "os.unlink", "shutil.rmtree", "shutil.copy", "shutil.move", "os.rename", "io.open"}
 NOMS_CHEMIN = re.compile(r"(?i)(path|file|fichier|chemin|filename|nom_?fichier|dest|target|cible)")
+# Jamais fournis par l'agent : le fichier du module lui-même et les dossiers temporaires créés par le programme.
+NOMS_SURS = {"__file__", "tempfile", "mkdtemp", "mkstemp", "gettempdir", "NamedTemporaryFile", "TemporaryDirectory"}
 CONFINEMENT = re.compile(r"(resolve\(\)|is_relative_to|realpath|commonpath|relative_to\(|secure_filename|path\.relative\(|startsWith\(\s*(BASE|ROOT|base|root|dossier|DOSSIER)|\.startswith\(\s*(str\()?(BASE|ROOT|base|root|dossier|DOSSIER))")
 FICHIERS_JS = re.compile(r"\bfs(?:\.promises)?\.(readFile|writeFile|readFileSync|writeFileSync|appendFile|appendFileSync|unlink|unlinkSync|rm|rmSync|createReadStream|createWriteStream)\s*\(\s*(?![`'\"])")
 
@@ -159,7 +161,7 @@ def _c04(fichier: Fichier) -> Iterator[Constat]:
     if fichier.est_python and fichier.ast is not None:
         for c in appels(fichier.ast):
             if nom_appel(c) in FICHIERS_PY and c.args and not est_litteral(c.args[0]):
-                if any(NOMS_CHEMIN.search(n) for n in noms_dans(c.args[0])):
+                if any(NOMS_CHEMIN.search(n) for n in noms_dans(c.args[0]) - NOMS_SURS):
                     yield C04.constat(fichier, c.lineno, f"chemin fourni par l'agent passé à {nom_appel(c)}() sans contrôle du dossier autorisé")
     elif fichier.est_js:
         for ligne, m in chercher(fichier, FICHIERS_JS):
