@@ -10,7 +10,8 @@ Chercheur en sécurité pour mes agents IA et mes projets logiciels. Le cahier d
 
 ## Moteur partagé avec Sendo
 
-- Sendo (`../sendo`) importe le moteur, les rapports et plus tard le triage IA d'Ikerle au lieu de les recopier.
+- Sendo (`../sendo`) importe le moteur, les rapports et le triage IA d'Ikerle au lieu de les recopier.
+- Le triage IA (`triage_ia.py`) existe déjà parce que Sendo en a besoin (phase 4 de Sendo) : Ollama d'abord, Haiku seulement si Ollama est indisponible et qu'une clé est fournie, secrets masqués par `masquer_texte`, cache dans `.<outil>/cache-ia.json`, plafond de tokens par passage. Consigne dans `ikerle/prompts/triage.md`. `faux_ollama.py` sert aux tests (aucun vrai modèle). `ikerle scan --ia` ne l'utilise pas encore : c'est la phase 3 d'Ikerle, après validation de la phase 2.
 - Tout ce qui est propre à un outil passe par `Profil` (`ikerle/modeles.py`) : nom, version, catalogue, motif des identifiants, objectif de score. Il donne `.<nom>.json`, `.<nom>/` et `<nom>: ignore[ID] raison`.
 - Ne jamais réécrire « Ikerle » ou `.ikerle` en dur dans `moteur.py` ou `rapport.py` : utiliser `resultat.profil`. Une modification du moteur se teste aussi avec les tests de Sendo.
 
