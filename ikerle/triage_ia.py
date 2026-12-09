@@ -30,6 +30,9 @@ URL_OLLAMA = "http://localhost:11434"
 URL_ANTHROPIC = os.environ.get("IKERLE_URL_ANTHROPIC", "https://api.anthropic.com/v1/messages")
 VERDICTS = ("confirme", "faux_positif", "incertain")
 CONSIGNE_SYSTEME = (Path(__file__).parent / "prompts" / "triage.md").read_text(encoding="utf-8").strip()
+CONSIGNE_LOT = (Path(__file__).parent / "prompts" / "triage-lot.md").read_text(encoding="utf-8").strip()
+TAILLE_LOT = 8  # cas regroupés par requête
+SORTIE_PAR_CAS = 70  # tokens de réponse prévus par cas
 
 
 # ---------------------------------------------------------------------------
@@ -65,6 +68,7 @@ class Verdict:
     jetons: int  # 0 quand le verdict vient du cache
     modele: str
     depuis_cache: bool = False
+    correctif: str = ""  # correctif court proposé par le modèle (triage par lots)
 
 
 def lire_json(texte: str) -> Optional[dict]:
@@ -184,7 +188,7 @@ class TriageIA:
             self.notes.append(f"{f.nom} : {pourquoi}")
         if self.fournisseur and self.notes:
             self.notes.append(f"{self.fournisseur.nom} ({self.fournisseur.modele}) pris en secours")
-        self._chemin_cache = dossier_etat(self.racine, profil) / "cache-ia.json"
+        self._chemin_cache = self.racine / profil.dossier / "cache-ia.json"  # rien n'est créé avant enregistrer()
         try:
             self._cache: dict = json.loads(self._chemin_cache.read_text(encoding="utf-8"))  # sendo: ignore[S11] cache local, pas une réponse du modèle
         except (OSError, ValueError):
@@ -243,5 +247,58 @@ class TriageIA:
         self._cache[cle] = {"verdict": verdict, "raison": raison, "modele": self.fournisseur.modele, "date": time.strftime("%Y-%m-%d")}
         return Verdict(verdict, raison, jetons, self.fournisseur.modele)
 
+    def juger_lot(self, cas: list[tuple[str, str]]) -> list[Optional[Verdict]]:
+        """Verdicts de plusieurs cas, regroupés par ``TAILLE_LOT`` dans une même requête.
+
+        Chaque cas garde sa propre entrée de cache : un cas déjà jugé n'est jamais renvoyé, quel que soit le lot.
+        """
+        verdicts: list[Optional[Verdict]] = [None] * len(cas)
+        if not self.fournisseur:
+            return verdicts
+        contenus = [f"{masquer_texte(q)}\n<extrait>\n{masquer_texte(e)}\n</extrait>" for q, e in cas]
+        cles = [self._cle(CONSIGNE_LOT + c) for c in contenus]
+        a_juger = []
+        for i, cle in enumerate(cles):
+            if cle in self._cache:
+                v = self._cache[cle]
+                self.depuis_cache += 1
+                verdicts[i] = Verdict(v["verdict"], v["raison"], 0, v.get("modele", self.fournisseur.modele), True, v.get("correctif", ""))
+            else:
+                a_juger.append(i)
+        for debut in range(0, len(a_juger), TAILLE_LOT):
+            lot = a_juger[debut: debut + TAILLE_LOT]
+            message = "\n\n".join(f"Cas {n} :\n{contenus[i]}" for n, i in enumerate(lot, 1))
+            max_sortie = SORTIE_PAR_CAS * len(lot) + 40
+            estimation = (len(CONSIGNE_LOT) + len(message)) // 4 + max_sortie
+            if self.jetons + estimation > self.budget:
+                self.ecartes_budget += len(a_juger) - debut
+                break
+            try:
+                texte, jetons = self.fournisseur.appeler(CONSIGNE_LOT, message, max_sortie)
+            except (OSError, ValueError, urllib.error.URLError) as e:
+                self.erreurs.append(f"{type(e).__name__}: {e}"[:120])
+                continue
+            self.jetons += jetons or estimation
+            reponses = (lire_json(texte) or {}).get("cas")
+            par_numero = {}
+            for r in reponses if isinstance(reponses, list) else []:
+                if isinstance(r, dict) and str(r.get("n", "")).isdigit():
+                    par_numero[int(r["n"])] = r
+            for n, i in enumerate(lot, 1):
+                r = par_numero.get(n)
+                if r is None:
+                    continue  # pas de réponse pour ce cas : il reste « à vérifier », rien n'est mis en cache
+                self.appels += 1
+                verdict = str(r.get("verdict", "")).strip().lower().replace("-", "_").replace(" ", "_")
+                verdict = {"confirmé": "confirme", "faux_positifs": "faux_positif"}.get(verdict, verdict)
+                verdict = verdict if verdict in VERDICTS else "incertain"
+                raison = str(r.get("raison", "")).strip()[:300] or "réponse du modèle sans raison lisible"
+                correctif = " ".join(str(r.get("correctif", "")).split()[:25])
+                self._cache[cles[i]] = {"verdict": verdict, "raison": raison, "correctif": correctif,
+                                        "modele": self.fournisseur.modele, "date": time.strftime("%Y-%m-%d")}
+                verdicts[i] = Verdict(verdict, raison, (jetons or estimation) // len(lot), self.fournisseur.modele, False, correctif)
+        return verdicts
+
     def enregistrer(self) -> None:
+        dossier_etat(self.racine, self.profil)
         self._chemin_cache.write_text(json.dumps(self._cache, ensure_ascii=False, indent=1), encoding="utf-8")

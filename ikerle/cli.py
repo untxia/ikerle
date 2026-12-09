@@ -41,10 +41,12 @@ def cmd_scan(args: argparse.Namespace) -> int:
     if not racine.is_dir():
         print(f"ikerle : dossier introuvable : {racine}", file=sys.stderr)
         return 2
-    if args.ia:
-        print("ikerle : le triage IA (--ia) arrive en phase 3 ; scan sans IA, 0 token.", file=sys.stderr)
     reglages = Reglages.charger(racine)
     resultat = scanner(racine, seulement_modifies=args.changed, reglages=reglages)
+    if args.ia:
+        from .revue import trier
+        budget = args.budget if args.budget is not None else reglages.budget_tokens
+        trier(resultat, args.ia, budget, enregistrer=not args.sans_ecriture)
     texte = rapport.rendre(resultat, args.format)
     if args.sortie:
         Path(args.sortie).write_text(texte + ("" if texte.endswith("\n") else "\n"), encoding="utf-8")
@@ -175,6 +177,12 @@ def cmd_demo(args: argparse.Namespace) -> int:
               + ("" if bilan.hook.get("bloque") else f" ({bilan.hook.get('message', '')[:200]})"))
         print(f"                      commit corrigé {'accepté' if bilan.hook.get('accepte') else 'refusé'}")
     print("                      SARIF 2.1.0 " + ("valide pour l'onglet Security" if not bilan.sarif else f"invalide : {'; '.join(bilan.sarif[:3])}"))
+    ia = bilan.ia
+    print(f"Porte de la phase 3 : 1er scan avec IA : {ia.get('cas', 0)} cas jugés en {ia.get('requetes_1', 0)} requêtes "
+          f"(au plus {ia.get('lot_max', 0)} cas par requête), {ia.get('jetons_1', 0)} tokens (plafond {demo.BUDGET_IA})")
+    print(f"                      2e scan identique : {ia.get('jetons_2', 0)} token, {ia.get('requetes_2', 0)} requête, "
+          f"{ia.get('depuis_cache_2', 0)} cas repris du cache")
+    print(f"                      {ia.get('secrets_envoyes', 0)} faux secret envoyé au modèle (faux Ollama local, aucun vrai modèle)")
     print("Porte franchie." if bilan.porte_franchie else "Porte NON franchie.")
     if args.garder or dossier is not None:
         print(f"Projet de démonstration conservé dans {bilan.dossier}")
@@ -213,8 +221,8 @@ def analyseur() -> argparse.ArgumentParser:
     s.add_argument("--format", choices=FORMATS, default="court")
     s.add_argument("--sortie", help="écrire le rapport dans ce fichier")
     s.add_argument("--echec-sur", choices=["critique", "elevee", "moyenne", "faible"], help="code de sortie 1 à partir de cette gravité")
-    s.add_argument("--ia", choices=["ollama", "haiku"], help="triage IA des cas douteux (phase 3)")
-    s.add_argument("--budget", type=int, default=20000, help="plafond de tokens par scan (phase 3)")
+    s.add_argument("--ia", choices=["ollama", "haiku"], help="triage IA des cas « à vérifier » : Ollama local d'abord, Haiku en secours")
+    s.add_argument("--budget", type=int, help="plafond de tokens par scan, arrêt net au-delà (défaut : budget_tokens des réglages, 20000)")
     s.add_argument("--sans-ecriture", action="store_true", help="ne rien écrire dans .ikerle/")
     s.add_argument("--approuver-mcp", action="store_true", help="enregistrer l'état actuel des serveurs MCP comme approuvé (E02)")
     s.set_defaults(fonction=cmd_scan)

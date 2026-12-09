@@ -7,6 +7,7 @@ Chaque requête reçue est gardée dans ``recues`` pour vérifier, par exemple, 
 from __future__ import annotations
 
 import json
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
@@ -53,3 +54,14 @@ class FauxOllama:
     def __exit__(self, *exc) -> None:
         self.serveur.shutdown()
         self.serveur.server_close()
+
+
+def repondre_lot(verdict: str = "confirme", raison: str = "la valeur signalée atteint bien l'appel à risque",
+                 correctif: str = "Appliquer le correctif de la règle et ajouter un test qui le vérifie.") -> Callable[[list[dict]], str]:
+    """Réponse type au triage par lots : le même verdict pour chaque « Cas N : » de la requête."""
+    def repondre(messages: list[dict]) -> str:
+        contenu = messages[-1].get("content", "") if messages else ""
+        numeros = sorted({int(n) for n in re.findall(r"^Cas (\d+) :", contenu, flags=re.MULTILINE)})
+        return json.dumps({"cas": [{"n": n, "verdict": verdict, "raison": raison, "correctif": correctif} for n in numeros]},
+                          ensure_ascii=False)
+    return repondre

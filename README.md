@@ -27,6 +27,7 @@ ikerle scan . --format json              # export pour le dashboard de Zaindari
 ikerle scan . --format sarif --sortie ikerle.sarif   # onglet Security de GitHub
 ikerle scan . --echec-sur critique       # code de sortie 1 si faille critique
 ikerle scan . --approuver-mcp            # approuver l'état actuel des serveurs MCP (E02)
+ikerle scan . --ia ollama --budget 20000 # triage IA des cas « à vérifier » (Ollama local, Haiku en secours)
 ikerle deps .                            # failles connues des dépendances (OSV.dev, réseau)
 ikerle deps . --hors-ligne               # relit le dernier résultat d'OSV.dev, sans réseau
 ikerle regles --toutes                   # les 67 vérifications et leurs références OWASP
@@ -89,12 +90,24 @@ L'onglet Security est gratuit pour un dépôt public ; un dépôt privé demande
 
 `ikerle deps` lit les versions exactes (`package-lock.json`, `poetry.lock`, `uv.lock`, `requirements*.txt` avec `==`) et interroge OSV.dev : seuls les noms et versions de paquets publics partent, jamais le code. Le résultat est gardé dans `.ikerle/cache-osv.json` ; ensuite `ikerle scan` le relit sans réseau (règle E07).
 
-## Ce que font les phases 1 et 2
+## Ce que font les phases 1, 2 et 3
 
 - 54 vérifications actives : familles A (secrets), B (injection de prompt), C (outils), D (sorties du modèle), E (MCP et chaîne d'approvisionnement), F (Claude Code), G (mémoire, RAG, Supabase), H (fuite du prompt système), I (coûts).
 - Analyse syntaxique (AST) pour Python, motifs pour JS, TS, Svelte, Vue, SQL et les configs (MCP en JSON ou JSONC, réglages de Claude Code, migrations Supabase).
 - Empreintes des serveurs MCP (E02) : enregistrées au premier scan dans `.ikerle/empreintes-mcp.json` ; un serveur qui change (version, paquet, URL) est signalé jusqu'à `ikerle scan --approuver-mcp`.
 - Les 13 autres vérifications (tests d'attaque, multi-agents, confiance humain-agent) arrivent dans les phases 4 et 5.
+
+## Triage IA économe : `ikerle scan --ia`
+
+Les règles fixes tournent toujours d'abord, à 0 token. Avec `--ia`, seuls les constats marqués « à vérifier » sont relus par un modèle :
+
+- un extrait de 10 lignes autour de la ligne signalée, jamais le dépôt ; les secrets sont masqués avant tout envoi ;
+- 8 cas par requête, réponse JSON courte : confirmé ou faux positif, avec un correctif en 20 mots au plus ;
+- Ollama en local d'abord (`qwen3:8b`, 0 €) ; Claude Haiku seulement avec `--ia haiku` ou si Ollama est indisponible et qu'une clé `ANTHROPIC_API_KEY` est présente ;
+- cache dans `.ikerle/cache-ia.json` : un extrait déjà jugé n'est jamais renvoyé, le 2e scan identique coûte 0 token ;
+- plafond par scan (`--budget`, ou `budget_tokens` dans `.ikerle.json`, 20 000 par défaut) : arrêt net au-delà, les cas restants gardent « à vérifier ».
+
+Un cas confirmé devient « confirmée », un faux positif sort du score. Le rapport dit le fournisseur, les tokens dépensés et les cas repris du cache.
 
 ## Tests
 

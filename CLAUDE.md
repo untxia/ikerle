@@ -6,13 +6,14 @@ Chercheur en sécurité pour mes agents IA et mes projets logiciels. Le cahier d
 
 - Phase 1 (socle) livrée : moteur, familles A, B, C, D, H, I, rapport court, Markdown et JSON, `ikerle demo`.
 - Phase 2 (configs et CI) livrée : familles E, F, G (54 règles actives), `ikerle deps` (OSV.dev), SARIF, `ikerle init` (hook pre-commit, GitHub Action, deny .env et ~/.ssh, skill, section CLAUDE.md). La démo vérifie la porte : vrai `git commit` bloqué par le hook, SARIF valide.
-- Phases suivantes : 3 triage IA, 4 tests d'attaque, 5 veille et liens avec Zaindari et Buruzagi.
+- Phase 3 (triage IA économe) livrée : `ikerle scan --ia ollama --budget 20000` (`ikerle/revue.py`). Seuls les cas « à vérifier » partent : 10 lignes autour du cas, secrets masqués, 8 cas par requête (`juger_lot`), verdict confirmé ou faux positif et correctif en 20 mots ; cache par cas, arrêt net au plafond. La démo vérifie la porte sur un faux Ollama : 1er scan sous 20 000 tokens, 2e scan identique à 0 token.
+- Phases suivantes : 4 tests d'attaque, 5 veille et liens avec Zaindari et Buruzagi.
 - Ne pas commencer une phase avant que la précédente ait passé sa porte et que je l'aie validée.
 
 ## Moteur partagé avec Sendo
 
 - Sendo (`../sendo`) importe le moteur, les rapports et le triage IA d'Ikerle au lieu de les recopier.
-- Le triage IA (`triage_ia.py`) existe déjà parce que Sendo en a besoin (phase 4 de Sendo) : Ollama d'abord, Haiku seulement si Ollama est indisponible et qu'une clé est fournie, secrets masqués par `masquer_texte`, cache dans `.<outil>/cache-ia.json`, plafond de tokens par passage. Consigne dans `ikerle/prompts/triage.md`. `faux_ollama.py` sert aux tests (aucun vrai modèle). `ikerle scan --ia` ne l'utilise pas encore : c'est la phase 3 d'Ikerle, après validation de la phase 2.
+- Le triage IA (`triage_ia.py`) existe déjà parce que Sendo en a besoin (phase 4 de Sendo) : Ollama d'abord, Haiku seulement si Ollama est indisponible et qu'une clé est fournie, secrets masqués par `masquer_texte`, cache dans `.<outil>/cache-ia.json`, plafond de tokens par passage. Consigne dans `ikerle/prompts/triage.md`. Consigne par lots dans `ikerle/prompts/triage-lot.md`. `faux_ollama.py` sert aux tests et à la démo (aucun vrai modèle). Avec `--sans-ecriture`, le cache n'est pas écrit : rien n'est créé dans le projet.
 - Tout ce qui est propre à un outil passe par `Profil` (`ikerle/modeles.py`) : nom, version, catalogue, motif des identifiants, objectif de score. Il donne `.<nom>.json`, `.<nom>/` et `<nom>: ignore[ID] raison`.
 - Ne jamais réécrire « Ikerle » ou `.ikerle` en dur dans `moteur.py` ou `rapport.py` : utiliser `resultat.profil`. Une modification du moteur se teste aussi avec les tests de Sendo.
 

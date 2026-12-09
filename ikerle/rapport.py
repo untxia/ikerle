@@ -35,7 +35,7 @@ def _resume(resultat: Resultat) -> str:
 
 def ligne_courte(c: Constat) -> str:
     """``CRITIQUE C02 src/agent.py:42 message → correctif``."""
-    suffixe = " [à vérifier]" if c.confiance == Confiance.A_VERIFIER else ""
+    suffixe = {Confiance.A_VERIFIER: " [à vérifier]", Confiance.CONFIRMEE: " [confirmée par l'IA]"}.get(c.confiance, "")
     return f"{c.gravite.etiquette} {c.regle} {c.chemin}:{c.ligne} {c.message} → {c.correctif}{suffixe}"
 
 

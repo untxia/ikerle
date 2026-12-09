@@ -17,6 +17,7 @@ Ikerle analyse le projet sans IA et rend une ligne par faille. Ne lis jamais tou
 | failles connues des dépendances | `ikerle deps .` (réseau : OSV.dev ; `--hors-ligne` sinon) |
 | installer Ikerle dans un projet | `ikerle init .` (montre le plan) ; `--appliquer` seulement après l'accord de l'utilisateur |
 | un serveur MCP a changé (E02) et l'utilisateur a relu le changement | `ikerle scan . --approuver-mcp` |
+| trancher les cas « à vérifier » avec l'IA, à coût plafonné | `ikerle scan . --ia ollama --budget 20000` (`--ia haiku` seulement si l'utilisateur l'accepte : payant) |
 | liste des vérifications | `ikerle regles` |
 | montrer ce qu'Ikerle détecte | `ikerle demo` |
 

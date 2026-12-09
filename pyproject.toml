@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ikerle"
-version = "0.3.0"
+version = "0.4.0"
 description = "Chercheur en sécurité pour agents IA et projets logiciels : règles fixes d'abord, 0 token."
 readme = "README.md"
 requires-python = ">=3.11"

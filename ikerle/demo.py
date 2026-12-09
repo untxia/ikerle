@@ -1,7 +1,8 @@
-"""``ikerle demo`` : crée un faux projet vulnérable, le scanne et vérifie les portes des phases 1 et 2."""
+"""``ikerle demo`` : crée un faux projet vulnérable, le scanne et vérifie les portes des phases 1, 2 et 3."""
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -12,11 +13,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import demarrage, faux_secrets, rapport
+from .faux_ollama import FauxOllama, repondre_lot
 from .modeles import Gravite
 from .moteur import Reglages, Resultat, scanner
 from .regles import regles_actives
+from .revue import trier
+from .triage_ia import TAILLE_LOT
 
 DUREE_MAX = 10.0
+BUDGET_IA = 20000  # porte de la phase 3 : un scan avec IA sous 20 000 tokens
 
 
 def ecrire_exemples(dossier: Path, exemples: dict[str, str], valeurs: dict[str, str]) -> None:
@@ -36,6 +41,7 @@ class BilanDemo:
     duree: float
     hook: dict = field(default_factory=dict)  # porte de la phase 2 : commit bloqué, commit accepté
     sarif: list[str] = field(default_factory=list)  # défauts du SARIF (vide si valide)
+    ia: dict = field(default_factory=dict)  # porte de la phase 3 : tokens du 1er et du 2e scan avec IA
 
     @property
     def porte_phase_1(self) -> bool:
@@ -46,8 +52,14 @@ class BilanDemo:
         return self.hook.get("bloque") is True and self.hook.get("accepte") is True and not self.sarif
 
     @property
+    def porte_phase_3(self) -> bool:
+        ia = self.ia
+        return (ia.get("cas", 0) > 0 and 0 < ia.get("jetons_1", 0) <= BUDGET_IA and ia.get("jetons_2") == 0
+                and ia.get("requetes_2") == 0 and ia.get("secrets_envoyes") == 0 and ia.get("lot_max", 99) <= TAILLE_LOT)
+
+    @property
     def porte_franchie(self) -> bool:
-        return self.porte_phase_1 and self.porte_phase_2
+        return self.porte_phase_1 and self.porte_phase_2 and self.porte_phase_3
 
 
 def verifier_sarif(donnees: dict) -> list[str]:
@@ -100,9 +112,23 @@ def essayer_hook(dossier: Path) -> dict:
             "accepte": accepte.returncode == 0, "message": (bloque.stdout + bloque.stderr).strip()}
 
 
-def construire(dossier: Path) -> None:
+def essayer_ia(scanner_vulnerable, valeurs: dict[str, str]) -> dict:
+    """Deux scans identiques avec IA sur un faux Ollama local : le 1er sous le plafond, le 2e servi par le cache."""
+    with FauxOllama(repondre_lot()) as faux:
+        premier = trier(scanner_vulnerable(), "ollama", BUDGET_IA, ollama_url=faux.url)
+        requetes_1 = len(faux.recues)
+        second = trier(scanner_vulnerable(), "ollama", BUDGET_IA, ollama_url=faux.url)
+        envoye = json.dumps(faux.recues, ensure_ascii=False)
+        lot_max = max((r["messages"][-1]["content"].count("<extrait>") for r in faux.recues), default=0)
+    return {"cas": premier.appels, "jetons_1": premier.jetons, "requetes_1": requetes_1, "lot_max": lot_max,
+            "jetons_2": second.jetons, "requetes_2": len(faux.recues) - requetes_1, "depuis_cache_2": second.depuis_cache,
+            "secrets_envoyes": sum(1 for v in valeurs.values() if v[6:] in envoye),
+            "message_1": premier.message, "message_2": second.message}
+
+
+def construire(dossier: Path, valeurs: dict[str, str] | None = None) -> None:
     """Un sous-dossier par règle : vulnerable/<ID>/ et sain/<ID>/, faux secrets générés à la volée."""
-    valeurs = faux_secrets.generer()
+    valeurs = valeurs or faux_secrets.generer()
     for regle in regles_actives():
         ecrire_exemples(dossier / "vulnerable" / regle.id, regle.exemple_vulnerable, valeurs)
         ecrire_exemples(dossier / "sain" / regle.id, regle.exemple_sain, valeurs)
@@ -137,7 +163,8 @@ def lancer(dossier: Path | None = None, garder: bool = False) -> BilanDemo:
     dossier = Path(tempfile.mkdtemp(prefix="ikerle-demo-")) if dossier is None else dossier
     dossier.mkdir(parents=True, exist_ok=True)
     try:
-        construire(dossier)
+        valeurs = faux_secrets.generer()
+        construire(dossier, valeurs)
         reglages = Reglages()
         ids = [r.id for r in regles_actives()]
         vulnerable = _fusionner([(i, scanner(dossier / "vulnerable" / i, reglages=reglages)) for i in ids], dossier / "vulnerable")
@@ -152,7 +179,9 @@ def lancer(dossier: Path | None = None, garder: bool = False) -> BilanDemo:
         duree = time.perf_counter() - debut
         hook = essayer_hook(dossier / "depot-git")
         defauts = verifier_sarif(rapport.sarif(vulnerable))
-        return BilanDemo(dossier, vulnerable, sain, manquees, faux_positifs, duree, hook, defauts)
+        ia = essayer_ia(lambda: _fusionner([(i, scanner(dossier / "vulnerable" / i, reglages=reglages)) for i in ids],
+                                           dossier / "vulnerable"), valeurs)
+        return BilanDemo(dossier, vulnerable, sain, manquees, faux_positifs, duree, hook, defauts, ia)
     finally:
         if temporaire and not garder:
             shutil.rmtree(dossier, ignore_errors=True)
