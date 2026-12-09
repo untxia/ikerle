@@ -222,5 +222,5 @@ class Profil:
 
     @property
     def ignore_en_ligne(self) -> "re.Pattern[str]":
-        m = self.motif_id
+        m = f"(?:{self.motif_id})"
         return re.compile(rf"{re.escape(self.nom)}:\s*ignore\[(?P<ids>{m}(?:\s*,\s*{m})*)\](?P<raison>[^\n]*)")

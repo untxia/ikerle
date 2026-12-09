@@ -299,6 +299,29 @@ class TriageIA:
                 verdicts[i] = Verdict(verdict, raison, (jetons or estimation) // len(lot), self.fournisseur.modele, False, correctif)
         return verdicts
 
+    def demander(self, systeme: str, contenu: str, max_sortie: int = 800) -> Optional[str]:
+        """Réponse brute à une demande libre (ex. rédiger une règle de veille), avec cache et plafond de tokens."""
+        if not self.fournisseur:
+            return None
+        contenu = masquer_texte(contenu)
+        cle = self._cle(systeme + contenu)
+        if cle in self._cache:
+            self.depuis_cache += 1
+            return self._cache[cle].get("texte", "")
+        estimation = (len(systeme) + len(contenu)) // 4 + max_sortie
+        if self.jetons + estimation > self.budget:
+            self.ecartes_budget += 1
+            return None
+        try:
+            texte, jetons = self.fournisseur.appeler(systeme, contenu, max_sortie)
+        except (OSError, ValueError, urllib.error.URLError) as e:
+            self.erreurs.append(f"{type(e).__name__}: {e}"[:120])
+            return None
+        self.appels += 1
+        self.jetons += jetons or estimation
+        self._cache[cle] = {"texte": texte, "modele": self.fournisseur.modele, "date": time.strftime("%Y-%m-%d")}
+        return texte
+
     def enregistrer(self) -> None:
         dossier_etat(self.racine, self.profil)
         self._chemin_cache.write_text(json.dumps(self._cache, ensure_ascii=False, indent=1), encoding="utf-8")

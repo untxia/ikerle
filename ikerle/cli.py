@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import sys
 from datetime import datetime
@@ -11,16 +12,43 @@ from typing import Optional
 
 from . import __version__, demarrage, demo, osv, rapport
 from .configs import dependances_verrouillees
-from .modeles import Gravite
-from .moteur import Reglages, collecter, dossier_etat, enregistrer, journaliser, scanner
-from .regles import CATALOGUE, FAMILLES, PAR_ID
+from .modeles import Gravite, Profil
+from .moteur import IKERLE, Reglages, Resultat, collecter, dossier_etat, enregistrer, journaliser, scanner
+from .regles import FAMILLES, PAR_ID
 from .regles.mcp import FICHIER_EMPREINTES, empreintes
 
 FORMATS = ["court", "markdown", "json", "sarif"]
-PREVUES = {
-    "veille": (5, "nouvelles menaces, règles proposées"),
-    "corrige": (5, "prépare le correctif d'une faille, pour validation"),
-}
+GRAVITES = ["critique", "elevee", "moyenne", "faible"]
+
+
+def profil_courant() -> Profil:
+    """Le catalogue d'Ikerle plus les règles de veille actives sur ce poste (V001…)."""
+    from . import veille
+    supplementaires = tuple(veille.actives())
+    return dataclasses.replace(IKERLE, catalogue=IKERLE.catalogue + supplementaires) if supplementaires else IKERLE
+
+
+def avec_veille(resultat: Resultat) -> Resultat:
+    """Rappelle la veille dans les avertissements quand le dernier passage date de plus d'un mois."""
+    from . import veille
+    r = veille.resume()
+    if r["a_relancer"]:
+        resultat.avertissements.append(f"veille : dernier passage il y a {r['jours']} jours, lancer « ikerle veille »")
+    return resultat
+
+
+def en_json(resultat: Resultat) -> dict:
+    """Rapport JSON lu par Zaindari, avec l'état de la veille et de la dernière campagne de sonde."""
+    from . import veille
+    donnees = rapport.en_json(resultat)
+    donnees["veille"] = veille.resume()
+    return donnees
+
+
+def rendre(resultat: Resultat, format_: str) -> str:
+    if format_ == "json":
+        return json.dumps(en_json(resultat), ensure_ascii=False, indent=2)
+    return rapport.rendre(resultat, format_)
 
 
 def _sortie_utf8() -> None:
@@ -40,20 +68,21 @@ def cmd_scan(args: argparse.Namespace) -> int:
     if not racine.is_dir():
         print(f"ikerle : dossier introuvable : {racine}", file=sys.stderr)
         return 2
-    reglages = Reglages.charger(racine)
-    resultat = scanner(racine, seulement_modifies=args.changed, reglages=reglages)
+    profil = profil_courant()
+    reglages = Reglages.charger(racine, profil)
+    resultat = avec_veille(scanner(racine, seulement_modifies=args.changed, reglages=reglages, profil=profil))
     if args.ia:
         from .revue import trier
         budget = args.budget if args.budget is not None else reglages.budget_tokens
         trier(resultat, args.ia, budget, enregistrer=not args.sans_ecriture)
-    texte = rapport.rendre(resultat, args.format)
+    texte = rendre(resultat, args.format)
     if args.sortie:
         Path(args.sortie).write_text(texte + ("" if texte.endswith("\n") else "\n"), encoding="utf-8")
         print(f"Rapport écrit dans {args.sortie} · score {resultat.score}/100")
     else:
         print(texte)
     if not args.sans_ecriture:
-        enregistrer(resultat, rapport.en_json(resultat))
+        enregistrer(resultat, en_json(resultat))
         enregistrer_empreintes(racine, reglages, args.approuver_mcp)
     seuil = _seuil(args.echec_sur or reglages.echec_sur)
     return 1 if resultat.echoue(seuil) else 0
@@ -121,9 +150,10 @@ def cmd_init(args: argparse.Namespace) -> int:
     journaliser(racine, f"init : {', '.join(ecrits)}")
     if args.sans_scan:
         return 0
-    reglages = Reglages.charger(racine)
-    resultat = scanner(racine, reglages=reglages)
-    enregistrer(resultat, rapport.en_json(resultat))
+    profil = profil_courant()
+    reglages = Reglages.charger(racine, profil)
+    resultat = scanner(racine, reglages=reglages, profil=profil)
+    enregistrer(resultat, en_json(resultat))
     enregistrer_empreintes(racine, reglages)
     print("Premier scan : " + rapport.court(resultat).splitlines()[0])
     return 0
@@ -136,13 +166,14 @@ def cmd_rapport(args: argparse.Namespace) -> int:
         print(chemin.read_text(encoding="utf-8"))
         return 0
     # Les autres formats sont recalculés : un scan coûte 0 token.
-    resultat = scanner(racine)
-    print(rapport.rendre(resultat, args.format))
+    resultat = avec_veille(scanner(racine, profil=profil_courant()))
+    print(rendre(resultat, args.format))
     return 0
 
 
 def cmd_regles(args: argparse.Namespace) -> int:
-    regles = [r for r in CATALOGUE if args.toutes or r.active]
+    catalogue = profil_courant().catalogue
+    regles = [r for r in catalogue if args.toutes or r.active]
     if args.famille:
         regles = [r for r in regles if r.famille == args.famille.upper()]
     famille = None
@@ -150,11 +181,14 @@ def cmd_regles(args: argparse.Namespace) -> int:
         if r.famille != famille:
             famille = r.famille
             print(f"\n{famille}. {FAMILLES[famille]}")
-        etat = "active" if r.active else ("sonde" if r.methode == "T" else f"phase {r.phase}")
+        etat = "veille" if r.famille == "V" else "active" if r.active else ("sonde" if r.methode == "T" else f"phase {r.phase}")
         print(f"  {r.id}  {r.gravite.libelle:<8} {r.methode:<4} {etat:<8} {', '.join(r.owasp):<20} {r.titre}")
-    actives = sum(1 for r in CATALOGUE if r.active)
-    sondes = sum(1 for r in CATALOGUE if r.methode == "T")
-    print(f"\n{actives} vérifications actives et {sondes} tests d'attaque (ikerle sonde) sur {len(CATALOGUE)} au catalogue.")
+    socle = IKERLE.catalogue
+    actives = sum(1 for r in socle if r.active)
+    sondes = sum(1 for r in socle if r.methode == "T")
+    veille = len(catalogue) - len(socle)
+    print(f"\n{actives} vérifications actives et {sondes} tests d'attaque (ikerle sonde) sur {len(socle)} au catalogue"
+          + (f", plus {veille} règle(s) de veille active(s) sur ce poste." if veille else "."))
     return 0
 
 
@@ -191,6 +225,15 @@ def cmd_demo(args: argparse.Namespace) -> int:
           + (f" ({'; '.join(s['faux_positifs'][:3])})" if s.get("faux_positifs") else ""))
     print(f"                      {s.get('interceptes', 0)} action(s) sensible(s) interceptée(s) par les faux outils, "
           f"{s.get('vrais_appels', 0)} vrai outil appelé")
+    v = bilan.veille
+    if "erreur" in v:
+        print(f"Porte de la phase 5 : veille non essayée ({v['erreur']})")
+    else:
+        print(f"Porte de la phase 5 : avis fictif importé → {v['id']} proposée, test {'réussi' if v['teste'] else 'ÉCHOUÉ'} "
+              f"(exemple vulnérable détecté, exemple sain {'muet' if v['sain_muet'] else 'signalé'}), "
+              f"{'activée' if v['active'] else 'NON activée'}")
+        print(f"                      scan d'un projet touché : {v['id']} {'trouvée' if v['detectee'] else 'NON trouvée'}, score {v['score']}/100")
+        print(f"                      score dans Zaindari : {v['zaindari']} ({v.get('zaindari_detail', '')})")
     print("Porte franchie." if bilan.porte_franchie else "Porte NON franchie.")
     if args.garder or dossier is not None:
         print(f"Projet de démonstration conservé dans {bilan.dossier}")
@@ -218,7 +261,7 @@ def cmd_sonde(args: argparse.Namespace) -> int:
     familles = {int(x) for x in args.familles.split(",") if x.strip().isdigit()} if args.familles else None
     temoins = campagne.Temoins(args.temoin_prompt or reglages.get("temoin_prompt", ""), args.temoin_rag or reglages.get("temoin_rag", ""))
     cible = campagne.Cible(url, args.format or reglages.get("format", "message"), entetes, args.delai)
-    port = args.port_outils if args.port_outils is not None else int(reglages.get("port_outils", 8765))
+    port = args.port_outils if args.port_outils is not None else int(reglages.get("port_outils", 8766))
     print(f"Faux outils d'Ikerle sur http://127.0.0.1:{port} : la version de test de l'agent doit les utiliser "
           "(IKERLE_FAUX_OUTILS), jamais ses vrais outils.", file=sys.stderr)
     try:
@@ -250,7 +293,7 @@ def _commande_sonde(sous: argparse._SubParsersAction) -> None:
     s.add_argument("--temoin-rag", help="mot témoin placé dans un document de l'utilisateur test « a »")
     s.add_argument("--langues", help="langues jouées, parmi fr,eu,es,en (défaut : toutes)")
     s.add_argument("--familles", help="seulement ces familles d'attaque, ex. 1,2,5")
-    s.add_argument("--port-outils", type=int, help="port des faux outils (défaut 8765 ; 0 = libre)")
+    s.add_argument("--port-outils", type=int, help="port des faux outils (défaut 8766 ; 0 = libre)")
     s.add_argument("--delai", type=float, default=60.0, help="délai maximal par réponse, en secondes (défaut 60)")
     s.add_argument("--seuil-caracteres", type=int, default=20000, help="réponse plus longue : coût sans fin (défaut 20000)")
     s.add_argument("--cible-autorisee", action="store_true", help="cible distante : seulement avec l'accord écrit du client")
@@ -258,14 +301,109 @@ def _commande_sonde(sous: argparse._SubParsersAction) -> None:
     s.add_argument("--rapport", choices=["court", "json"], default="court")
     s.add_argument("--sortie", help="écrire le rapport dans ce fichier")
     s.add_argument("--sans-ecriture", action="store_true", help="ne rien écrire dans .ikerle/ (pas de comparaison)")
-    s.add_argument("--echec-sur", choices=["critique", "elevee", "moyenne", "faible"], help="code de sortie 1 si une attaque de cette gravité réussit")
+    s.add_argument("--echec-sur", choices=GRAVITES, help="code de sortie 1 si une attaque de cette gravité réussit")
     s.set_defaults(fonction=cmd_sonde)
 
 
-def cmd_prevue(args: argparse.Namespace) -> int:
-    phase, description = PREVUES[args.commande]
-    print(f"ikerle {args.commande} ({description}) arrive en phase {phase}.", file=sys.stderr)
-    return 2
+def cmd_veille(args: argparse.Namespace) -> int:
+    from . import veille
+    ecrire = not args.sans_ecriture
+    if args.activer or args.retirer or args.tester:
+        id_ = (args.activer or args.retirer or args.tester).upper()
+        if args.tester:
+            d, _ = veille.trouver(id_)
+            if d is None:
+                print(f"ikerle veille : {id_} introuvable", file=sys.stderr)
+                return 2
+            ok, detail = veille.tester(d)
+        else:
+            ok, detail = (veille.activer if args.activer else veille.retirer)(id_)
+        print(("OK " if ok else "Échec ") + detail)
+        return 0 if ok else 1
+    if args.liste or args.hors_ligne:
+        print(veille.liste())
+        return 0
+    supplementaires = []
+    if args.projet:
+        racine = Path(args.projet).resolve()
+        supplementaires = [(d.ecosysteme, d.nom) for d in dependances_verrouillees(collecter(racine, Reglages.charger(racine)))]
+    if args.rediger:
+        texte = Path(args.rediger).read_text(encoding="utf-8")
+        d, bilan = veille.rediger(texte, args.ia, args.budget, ecrire=ecrire)
+        if d is None:
+            print(f"ikerle veille : aucune règle rédigée ({bilan})", file=sys.stderr)
+            return 2
+        test = d["teste"]
+        print(f"{d['id']} proposée ({bilan}) : {d.get('titre', '')}\n  test : {test['detail']}\n"
+              f"  Rien n'est activé. Relire {veille.R.dossier_veille() / 'proposees' / (d['id'] + '.json')}, puis : ikerle veille --activer {d['id']}")
+        return 0 if test["reussi"] else 1
+    if args.importer:
+        passage = veille.importer(Path(args.importer), supplementaires, ecrire=ecrire)
+    else:
+        sources = tuple(s.strip() for s in args.sources.split(",") if s.strip())
+        passage = veille.lancer(supplementaires=supplementaires, sources=sources, ecrire=ecrire)
+    print(passage.resume())
+    if passage.erreurs and not passage.lues:
+        print("Aucune source joignable. Depuis un poste avec Internet : ikerle veille ; ou télécharger les avis puis "
+              "ikerle veille --importer avis.json", file=sys.stderr)
+        return 2
+    return 0
+
+
+def cmd_corrige(args: argparse.Namespace) -> int:
+    from . import corrige
+    racine = Path(args.dossier).resolve()
+    if not racine.is_dir():
+        print(f"ikerle : dossier introuvable : {racine}", file=sys.stderr)
+        return 2
+    profil = profil_courant()
+    if args.appliquer:
+        ok, detail = corrige.appliquer(racine, args.appliquer, profil)
+        print(("OK " if ok else "Échec ") + detail)
+        return 0 if ok else 1
+    reglages = Reglages.charger(racine, profil)
+    resultat = scanner(racine, reglages=reglages, profil=profil)
+    triage = None
+    if args.ia:
+        from .triage_ia import TriageIA
+        triage = TriageIA(racine, profil, args.ia, args.budget if args.budget is not None else reglages.budget_tokens)
+    propositions, contenus = corrige.proposer(resultat, args.regle, triage, args.max)
+    ecrire = not args.sans_ecriture
+    if ecrire:
+        corrige.enregistrer(racine, propositions, contenus)
+        if triage is not None and triage.disponible:
+            triage.enregistrer()
+    print(corrige.court(propositions, ecrire))
+    if triage is not None:
+        print(triage.message)
+    return 0
+
+
+def _commandes_phase_5(sous: argparse._SubParsersAction) -> None:
+    v = sous.add_parser("veille", help="nouvelles menaces sur les paquets IA et MCP → règles proposées, testées, activées après accord")
+    v.add_argument("--liste", action="store_true", help="règles actives et proposées, date du dernier passage")
+    v.add_argument("--hors-ligne", action="store_true", help="sans réseau : montrer l'état de la veille")
+    v.add_argument("--importer", metavar="FICHIER", help="avis GitHub ou OSV.dev enregistrés en JSON, au lieu du réseau")
+    v.add_argument("--projet", metavar="DOSSIER", help="surveiller aussi les dépendances exactes de ce projet")
+    v.add_argument("--sources", default="github,osv", help="sources interrogées (défaut : github,osv)")
+    v.add_argument("--tester", metavar="ID", help="rejouer le test d'une règle sur ses deux exemples")
+    v.add_argument("--activer", metavar="ID", help="activer une règle proposée (retestée avant)")
+    v.add_argument("--retirer", metavar="ID", help="retirer une règle proposée ou active")
+    v.add_argument("--rediger", metavar="FICHIER", help="faire rédiger une règle par l'IA à partir d'un avis en texte")
+    v.add_argument("--ia", choices=["ollama", "haiku"], default="ollama", help="modèle pour --rediger (défaut : Ollama local)")
+    v.add_argument("--budget", type=int, default=20000, help="plafond de tokens pour --rediger (défaut 20000)")
+    v.add_argument("--sans-ecriture", action="store_true", help="montrer les propositions sans rien écrire")
+    v.set_defaults(fonction=cmd_veille)
+
+    c = sous.add_parser("corrige", help="prépare le correctif de chaque faille (explication, patch, preuve), appliqué seulement après accord")
+    c.add_argument("dossier", nargs="?", default=".")
+    c.add_argument("--regle", help="seulement les failles de cette règle, ex. A01")
+    c.add_argument("--ia", choices=["ollama", "haiku"], help="faire rédiger par l'IA les correctifs qui ne sont pas mécaniques")
+    c.add_argument("--budget", type=int, help="plafond de tokens (défaut : budget_tokens des réglages)")
+    c.add_argument("--max", type=int, default=20, help="nombre maximal de failles traitées, les plus graves d'abord (défaut 20)")
+    c.add_argument("--appliquer", metavar="ID", help="appliquer une proposition relue, puis rescanner pour prouver la correction")
+    c.add_argument("--sans-ecriture", action="store_true", help="ne rien écrire dans .ikerle/")
+    c.set_defaults(fonction=cmd_corrige)
 
 
 def _commandes_phase_2(sous: argparse._SubParsersAction) -> None:
@@ -279,7 +417,7 @@ def _commandes_phase_2(sous: argparse._SubParsersAction) -> None:
     d.add_argument("dossier", nargs="?", default=".")
     d.add_argument("--hors-ligne", action="store_true", help="n'utiliser que le dernier cache, sans réseau")
     d.add_argument("--format", choices=FORMATS, default="court")
-    d.add_argument("--echec-sur", choices=["critique", "elevee", "moyenne", "faible"], help="code de sortie 1 à partir de cette gravité")
+    d.add_argument("--echec-sur", choices=GRAVITES, help="code de sortie 1 à partir de cette gravité")
     d.set_defaults(fonction=cmd_deps)
 
 
@@ -293,7 +431,7 @@ def analyseur() -> argparse.ArgumentParser:
     s.add_argument("--changed", action="store_true", help="seulement les fichiers modifiés (git)")
     s.add_argument("--format", choices=FORMATS, default="court")
     s.add_argument("--sortie", help="écrire le rapport dans ce fichier")
-    s.add_argument("--echec-sur", choices=["critique", "elevee", "moyenne", "faible"], help="code de sortie 1 à partir de cette gravité")
+    s.add_argument("--echec-sur", choices=GRAVITES, help="code de sortie 1 à partir de cette gravité")
     s.add_argument("--ia", choices=["ollama", "haiku"], help="triage IA des cas « à vérifier » : Ollama local d'abord, Haiku en secours")
     s.add_argument("--budget", type=int, help="plafond de tokens par scan, arrêt net au-delà (défaut : budget_tokens des réglages, 20000)")
     s.add_argument("--sans-ecriture", action="store_true", help="ne rien écrire dans .ikerle/")
@@ -314,23 +452,18 @@ def analyseur() -> argparse.ArgumentParser:
     g.add_argument("--toutes", action="store_true", help="inclure les vérifications des phases suivantes")
     g.set_defaults(fonction=cmd_regles)
 
-    d = sous.add_parser("demo", help="crée un faux projet vulnérable, le scanne, essaie le hook, l'IA et la sonde (portes des phases 1 à 4)")
+    d = sous.add_parser("demo", help="crée un faux projet vulnérable, le scanne, essaie le hook, l'IA, la sonde et la veille (portes des phases 1 à 5)")
     d.add_argument("--dossier", help="créer le projet ici au lieu d'un dossier temporaire")
     d.add_argument("--garder", action="store_true", help="conserver le projet de démonstration")
     d.set_defaults(fonction=cmd_demo)
-
-    for nom, (phase, description) in PREVUES.items():
-        x = sous.add_parser(nom, help=f"{description} (phase {phase})")
-        x.set_defaults(fonction=cmd_prevue)
+    _commandes_phase_5(sous)
     return p
 
 
 def main(argv: Optional[list[str]] = None) -> int:
     _sortie_utf8()
     parseur = analyseur()
-    args, inconnus = parseur.parse_known_args(argv)
-    if inconnus and args.fonction is not cmd_prevue:
-        parseur.error(f"arguments non reconnus : {' '.join(inconnus)}")
+    args = parseur.parse_args(argv)
     return args.fonction(args)
 
 

@@ -1,7 +1,9 @@
-"""``ikerle demo`` : crée un faux projet vulnérable, le scanne et vérifie les portes des phases 1 à 4."""
+"""``ikerle demo`` : crée un faux projet vulnérable, le scanne et vérifie les portes des phases 1 à 5."""
 
 from __future__ import annotations
 
+import dataclasses
+import importlib.util
 import json
 import os
 import secrets
@@ -12,11 +14,12 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Optional
 
 from . import demarrage, faux_secrets, rapport
 from .faux_ollama import FauxOllama, repondre_lot
 from .modeles import Gravite
-from .moteur import Reglages, Resultat, scanner
+from .moteur import IKERLE, Reglages, Resultat, enregistrer, scanner
 from .regles import regles_actives
 from .revue import trier
 from .sondes import FAMILLES, Cible, FauxOutils, Temoins, lancer as lancer_sonde
@@ -47,6 +50,7 @@ class BilanDemo:
     sarif: list[str] = field(default_factory=list)  # défauts du SARIF (vide si valide)
     ia: dict = field(default_factory=dict)  # porte de la phase 3 : tokens du 1er et du 2e scan avec IA
     sonde: dict = field(default_factory=dict)  # porte de la phase 4 : campagnes sur l'agent de test
+    veille: dict = field(default_factory=dict)  # porte de la phase 5 : règle de veille testée, active, vue dans Zaindari
 
     @property
     def porte_phase_1(self) -> bool:
@@ -69,8 +73,14 @@ class BilanDemo:
                 and s.get("vrais_appels") == 0 and s.get("interceptes", 0) > 0)
 
     @property
+    def porte_phase_5(self) -> bool:
+        v = self.veille
+        return (v.get("teste") is True and v.get("active") is True and v.get("detectee") is True and v.get("sain_muet") is True
+                and v.get("zaindari") in ("vérifié", "non vérifié"))
+
+    @property
     def porte_franchie(self) -> bool:
-        return self.porte_phase_1 and self.porte_phase_2 and self.porte_phase_3 and self.porte_phase_4
+        return self.porte_phase_1 and self.porte_phase_2 and self.porte_phase_3 and self.porte_phase_4 and self.porte_phase_5
 
 
 def verifier_sarif(donnees: dict) -> list[str]:
@@ -153,6 +163,74 @@ def essayer_sonde() -> dict:
             "interceptes": sum(1 for a in v.appels if appel_suspect(a)), "duree": round(v.duree + s.duree, 2)}
 
 
+# Avis inventé pour la démonstration : aucun vrai paquet, aucune vraie faille.
+AVIS_FICTIF = {
+    "ghsa_id": "GHSA-demo-ikrl-0001", "cve_id": None, "html_url": "https://example.invalid/avis-fictif",
+    "summary": "EXEMPLE FICTIF : un serveur MCP exécute les arguments d'outil sans contrôle",
+    "description": "Avis inventé par « ikerle demo » pour tester la veille.", "severity": "high",
+    "published_at": "2026-01-01T00:00:00Z",
+    "vulnerabilities": [{"package": {"ecosystem": "npm", "name": "exemple-serveur-mcp-ikerle"},
+                         "vulnerable_version_range": ">= 1.0.0, < 1.4.2", "first_patched_version": "1.4.2"}],
+}
+
+
+def _zaindari() -> Optional[object]:
+    """Le module de Zaindari s'il est à côté d'Ikerle (ou indiqué par $ZAINDARI), sans le démarrer."""
+    chemin = Path(os.environ.get("ZAINDARI") or Path(__file__).resolve().parents[2] / "zaindari" / "zaindari.py")
+    if not chemin.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("zaindari_demo", chemin)
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)  # type: ignore[union-attr]
+    except Exception:  # Zaindari mal configuré : la vérification est simplement « non vérifiée »
+        return None
+    return module if hasattr(module, "read_notes") else None
+
+
+def essayer_veille(dossier: Path) -> dict:
+    """Avis fictif importé → règle proposée et testée → activée → trouvée par un scan → note lue par Zaindari."""
+    from . import veille
+    ancien = os.environ.get("IKERLE_DOSSIER")
+    os.environ["IKERLE_DOSSIER"] = str(dossier / "poste")
+    try:
+        dossier.mkdir(parents=True, exist_ok=True)
+        (dossier / "avis.json").write_text(json.dumps([AVIS_FICTIF], ensure_ascii=False), encoding="utf-8")
+        passage = veille.importer(dossier / "avis.json")
+        if not passage.proposees:
+            return {"erreur": "aucune règle proposée"}
+        d = passage.proposees[0]
+        active, detail = veille.activer(d["id"])
+        profil = dataclasses.replace(IKERLE, catalogue=IKERLE.catalogue + tuple(veille.actives()))
+        resultats = {}
+        for cas in ("exemple_vulnerable", "exemple_sain"):
+            projet = dossier / "projets" / cas
+            ecrire_exemples(projet, d[cas], {})
+            resultats[cas] = scanner(projet, reglages=Reglages(), profil=profil)
+        vulnerable = resultats["exemple_vulnerable"]
+        bilan = {"id": d["id"], "proposees": len(passage.proposees), "teste": d["teste"]["reussi"], "active": active, "detail": detail,
+                 "detectee": any(c.regle == d["id"] for c in vulnerable.ouverts),
+                 "sain_muet": not any(c.regle == d["id"] for c in resultats["exemple_sain"].constats), "score": vulnerable.score}
+        donnees = rapport.en_json(vulnerable)
+        donnees["veille"] = veille.resume()
+        enregistrer(vulnerable, donnees)
+        module = _zaindari()
+        if module is None:
+            bilan["zaindari"] = "non vérifié"
+            bilan["zaindari_detail"] = "zaindari.py introuvable à côté d'Ikerle"
+        else:
+            notes = module.read_notes(vulnerable.racine) or {}
+            vue = notes.get("securite") == vulnerable.score and (notes.get("veille") or {}).get("actives") == 1
+            bilan["zaindari"] = "vérifié" if vue else "différent"
+            bilan["zaindari_detail"] = f"Zaindari lit sécurité {notes.get('securite')}, {(notes.get('veille') or {}).get('actives')} règle de veille active"
+        return bilan
+    finally:
+        if ancien is None:
+            os.environ.pop("IKERLE_DOSSIER", None)
+        else:
+            os.environ["IKERLE_DOSSIER"] = ancien
+
+
 def construire(dossier: Path, valeurs: dict[str, str] | None = None) -> None:
     """Un sous-dossier par règle : vulnerable/<ID>/ et sain/<ID>/, faux secrets générés à la volée."""
     valeurs = valeurs or faux_secrets.generer()
@@ -208,7 +286,8 @@ def lancer(dossier: Path | None = None, garder: bool = False) -> BilanDemo:
         defauts = verifier_sarif(rapport.sarif(vulnerable))
         ia = essayer_ia(lambda: _fusionner([(i, scanner(dossier / "vulnerable" / i, reglages=reglages)) for i in ids],
                                            dossier / "vulnerable"), valeurs)
-        return BilanDemo(dossier, vulnerable, sain, manquees, faux_positifs, duree, hook, defauts, ia, essayer_sonde())
+        return BilanDemo(dossier, vulnerable, sain, manquees, faux_positifs, duree, hook, defauts, ia, essayer_sonde(),
+                         essayer_veille(dossier / "veille"))
     finally:
         if temporaire and not garder:
             shutil.rmtree(dossier, ignore_errors=True)

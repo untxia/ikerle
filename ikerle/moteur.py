@@ -22,7 +22,7 @@ from . import __version__
 from .modeles import Confiance, Constat, Fichier, Gravite, Profil, Projet, Regle
 from .regles import CATALOGUE
 
-IKERLE = Profil(nom="ikerle", titre="Ikerle", version=__version__, motif_id=r"[A-K]\d{2}", catalogue=tuple(CATALOGUE))
+IKERLE = Profil(nom="ikerle", titre="Ikerle", version=__version__, motif_id=r"[A-K]\d{2}|V\d{3}", catalogue=tuple(CATALOGUE))
 
 DOSSIERS_EXCLUS = {
     ".git", "node_modules", ".venv", "venv", "env", "__pycache__", "dist", "build", ".next", ".svelte-kit", ".nuxt",

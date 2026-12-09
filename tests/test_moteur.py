@@ -173,11 +173,6 @@ class TestCommandes(Base):
         self.assertEqual(code, 0)
         self.assertIn("sur 67 au catalogue", sortie)
 
-    def test_commande_prevue(self):
-        code, _, erreurs = self.lancer("veille")
-        self.assertEqual(code, 2)
-        self.assertIn("phase 5", erreurs)
-
     @unittest.skipUnless(shutil.which("git"), "git absent")
     def test_changed(self):
         subprocess.run(["git", "init", "-q"], cwd=self.dossier, check=True)
