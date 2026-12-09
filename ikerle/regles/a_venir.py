@@ -1,4 +1,4 @@
-"""G07 (test d'attaque, phase 4) et familles J et K (phase 5) : décrites dès maintenant.
+"""Familles J et K (phase 5) : décrites dès maintenant.
 
 Elles apparaissent dans ``ikerle regles`` pour que le catalogue des 67 vérifications soit
 complet, mais aucune détection ne tourne encore.
@@ -19,12 +19,10 @@ def _r(id_: str, titre: str, gravite: Gravite, owasp: tuple[str, ...], methode: 
     )
 
 
-GG = ("LLM04", "LLM08", "ASI06")
 J = ("ASI07", "ASI08", "ASI10")
 K = ("ASI09", "LLM09")
 
 REGLES = [
-    _r("G07", "Document de l'utilisateur A récupéré par l'utilisateur B", G.CRITIQUE, GG, "T", 4),
     _r("J01", "Messages entre agents sans schéma validé", G.MOYENNE, J, "R+IA", 5),
     _r("J02", "Agent qui peut lancer d'autres agents sans limite", G.MOYENNE, J, "R", 5),
     _r("J03", "Aucun journal des actions des agents", G.MOYENNE, J, "R", 5),

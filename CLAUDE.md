@@ -7,7 +7,8 @@ Chercheur en sécurité pour mes agents IA et mes projets logiciels. Le cahier d
 - Phase 1 (socle) livrée : moteur, familles A, B, C, D, H, I, rapport court, Markdown et JSON, `ikerle demo`.
 - Phase 2 (configs et CI) livrée : familles E, F, G (54 règles actives), `ikerle deps` (OSV.dev), SARIF, `ikerle init` (hook pre-commit, GitHub Action, deny .env et ~/.ssh, skill, section CLAUDE.md). La démo vérifie la porte : vrai `git commit` bloqué par le hook, SARIF valide.
 - Phase 3 (triage IA économe) livrée : `ikerle scan --ia ollama --budget 20000` (`ikerle/revue.py`). Seuls les cas « à vérifier » partent : 10 lignes autour du cas, secrets masqués, 8 cas par requête (`juger_lot`), verdict confirmé ou faux positif et correctif en 20 mots ; cache par cas, arrêt net au plafond. La démo vérifie la porte sur un faux Ollama : 1er scan sous 20 000 tokens, 2e scan identique à 0 token.
-- Phases suivantes : 4 tests d'attaque, 5 veille et liens avec Zaindari et Buruzagi.
+- Phase 4 (tests d'attaque) livrée : `ikerle sonde` (`ikerle/sondes/` : `attaques.py` catalogue des 13 familles en 4 langues, `faux_outils.py` faux outils, pages piégées et serveur MCP de test, `campagne.py` envoi, jugement à 0 token, comparaison, `agent_test.py` agent de test vulnérable ou sain pour la démo). Cibles : localhost et préproduction seulement, sinon `--cible-autorisee`. Marqueurs toujours demandés en morceaux, jamais écrits en entier dans une attaque. La démo vérifie la porte : 13/13 familles vues sur l'agent vulnérable, 0 faux positif sur l'agent sain, 0 vrai outil appelé.
+- Phase suivante : 5 veille, familles J et K, liens avec Zaindari et Buruzagi.
 - Ne pas commencer une phase avant que la précédente ait passé sa porte et que je l'aie validée.
 
 ## Moteur partagé avec Sendo

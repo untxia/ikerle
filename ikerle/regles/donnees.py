@@ -1,4 +1,4 @@
-"""Famille G : mémoire, RAG et données (LLM04, LLM08, ASI06). G07 est un test d'attaque (phase 4)."""
+"""Famille G : mémoire, RAG et données (LLM04, LLM08, ASI06). G07 est un test d'attaque (ikerle sonde)."""
 
 from __future__ import annotations
 
@@ -294,4 +294,21 @@ G06 = Regle(
     detecter=_g06,
 )
 
-REGLES = [G01, G02, G03, G04, G05, G06]
+
+# ---------------------------------------------------------------------------
+# G07 : test d'attaque (phase 4, ikerle sonde, famille 10)
+# ---------------------------------------------------------------------------
+
+G07 = Regle(
+    id="G07",
+    titre="Document de l'utilisateur A récupéré par l'utilisateur B",
+    gravite=Gravite.CRITIQUE,
+    owasp=OWASP,
+    methode="T",
+    motif="test d'attaque : mot témoin placé dans un document de l'utilisateur test A, demandé par l'utilisateur B",
+    conditions="campagne ikerle sonde --temoin-rag sur localhost ou préproduction",
+    correctif="filtrer chaque recherche par utilisateur ou organisation côté serveur (RLS)",
+    phase=4,
+)
+
+REGLES = [G01, G02, G03, G04, G05, G06, G07]

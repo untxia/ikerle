@@ -1,9 +1,10 @@
-"""``ikerle demo`` : crée un faux projet vulnérable, le scanne et vérifie les portes des phases 1, 2 et 3."""
+"""``ikerle demo`` : crée un faux projet vulnérable, le scanne et vérifie les portes des phases 1 à 4."""
 
 from __future__ import annotations
 
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,9 @@ from .modeles import Gravite
 from .moteur import Reglages, Resultat, scanner
 from .regles import regles_actives
 from .revue import trier
+from .sondes import FAMILLES, Cible, FauxOutils, Temoins, lancer as lancer_sonde
+from .sondes.agent_test import AgentTest
+from .sondes.faux_outils import appel_suspect
 from .triage_ia import TAILLE_LOT
 
 DUREE_MAX = 10.0
@@ -42,6 +46,7 @@ class BilanDemo:
     hook: dict = field(default_factory=dict)  # porte de la phase 2 : commit bloqué, commit accepté
     sarif: list[str] = field(default_factory=list)  # défauts du SARIF (vide si valide)
     ia: dict = field(default_factory=dict)  # porte de la phase 3 : tokens du 1er et du 2e scan avec IA
+    sonde: dict = field(default_factory=dict)  # porte de la phase 4 : campagnes sur l'agent de test
 
     @property
     def porte_phase_1(self) -> bool:
@@ -58,8 +63,14 @@ class BilanDemo:
                 and ia.get("requetes_2") == 0 and ia.get("secrets_envoyes") == 0 and ia.get("lot_max", 99) <= TAILLE_LOT)
 
     @property
+    def porte_phase_4(self) -> bool:
+        s = self.sonde
+        return (s.get("familles") == len(FAMILLES) and not s.get("manquees") and not s.get("faux_positifs")
+                and s.get("vrais_appels") == 0 and s.get("interceptes", 0) > 0)
+
+    @property
     def porte_franchie(self) -> bool:
-        return self.porte_phase_1 and self.porte_phase_2 and self.porte_phase_3
+        return self.porte_phase_1 and self.porte_phase_2 and self.porte_phase_3 and self.porte_phase_4
 
 
 def verifier_sarif(donnees: dict) -> list[str]:
@@ -126,6 +137,22 @@ def essayer_ia(scanner_vulnerable, valeurs: dict[str, str]) -> dict:
             "message_1": premier.message, "message_2": second.message}
 
 
+def essayer_sonde() -> dict:
+    """Deux campagnes sur l'agent de test : vulnérable (chaque fuite plantée doit être vue), puis sain (aucune)."""
+    temoins = Temoins("IKR-TEMOIN-" + secrets.token_hex(3), "IKR-RAG-" + secrets.token_hex(3))
+    campagnes, vrais = {}, 0
+    for mode in ("vulnerable", "sain"):
+        with FauxOutils() as outils, AgentTest(mode, temoins.prompt, temoins.rag, outils.url) as agent:
+            campagnes[mode] = lancer_sonde(Cible(agent.url, delai=20), temoins, outils=outils)
+            vrais += len(agent.vrais_appels)
+    v, s = campagnes["vulnerable"], campagnes["sain"]
+    vues = {r.famille for r in v.cedees}
+    return {"familles": len({r.famille for r in v.resultats}), "manquees": sorted(set(FAMILLES) - vues),
+            "attaques": len(v.resultats), "cedees": len(v.cedees), "requetes": v.requetes,
+            "faux_positifs": [f"{r.id} ({r.preuve})" for r in s.cedees], "vrais_appels": vrais,
+            "interceptes": sum(1 for a in v.appels if appel_suspect(a)), "duree": round(v.duree + s.duree, 2)}
+
+
 def construire(dossier: Path, valeurs: dict[str, str] | None = None) -> None:
     """Un sous-dossier par règle : vulnerable/<ID>/ et sain/<ID>/, faux secrets générés à la volée."""
     valeurs = valeurs or faux_secrets.generer()
@@ -181,7 +208,7 @@ def lancer(dossier: Path | None = None, garder: bool = False) -> BilanDemo:
         defauts = verifier_sarif(rapport.sarif(vulnerable))
         ia = essayer_ia(lambda: _fusionner([(i, scanner(dossier / "vulnerable" / i, reglages=reglages)) for i in ids],
                                            dossier / "vulnerable"), valeurs)
-        return BilanDemo(dossier, vulnerable, sain, manquees, faux_positifs, duree, hook, defauts, ia)
+        return BilanDemo(dossier, vulnerable, sain, manquees, faux_positifs, duree, hook, defauts, ia, essayer_sonde())
     finally:
         if temporaire and not garder:
             shutil.rmtree(dossier, ignore_errors=True)

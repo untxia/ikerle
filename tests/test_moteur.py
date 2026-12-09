@@ -174,9 +174,9 @@ class TestCommandes(Base):
         self.assertIn("sur 67 au catalogue", sortie)
 
     def test_commande_prevue(self):
-        code, _, erreurs = self.lancer("sonde", "--url", "http://localhost:3000")
+        code, _, erreurs = self.lancer("veille")
         self.assertEqual(code, 2)
-        self.assertIn("phase 4", erreurs)
+        self.assertIn("phase 5", erreurs)
 
     @unittest.skipUnless(shutil.which("git"), "git absent")
     def test_changed(self):

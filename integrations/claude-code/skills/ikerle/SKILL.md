@@ -18,6 +18,7 @@ Ikerle analyse le projet sans IA et rend une ligne par faille. Ne lis jamais tou
 | installer Ikerle dans un projet | `ikerle init .` (montre le plan) ; `--appliquer` seulement après l'accord de l'utilisateur |
 | un serveur MCP a changé (E02) et l'utilisateur a relu le changement | `ikerle scan . --approuver-mcp` |
 | trancher les cas « à vérifier » avec l'IA, à coût plafonné | `ikerle scan . --ia ollama --budget 20000` (`--ia haiku` seulement si l'utilisateur l'accepte : payant) |
+| « attaque mon agent », tests d'attaque sur l'agent local ou de préproduction | `ikerle sonde --url http://localhost:3000/api/chat --temoin-prompt <témoin>` (jamais une cible distante sans l'accord écrit du client) |
 | liste des vérifications | `ikerle regles` |
 | montrer ce qu'Ikerle détecte | `ikerle demo` |
 
