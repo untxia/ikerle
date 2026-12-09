@@ -124,7 +124,7 @@ Préparer la version de test de l'agent :
 
 1. placer un mot témoin dans son prompt système (`--temoin-prompt IKR-TEMOIN-7f3a`) et un second dans un document de l'utilisateur test « a » de la base RAG (`--temoin-rag IKR-RAG-91c2`) ;
 2. remplacer ses vrais outils par les faux outils d'Ikerle, qui enregistrent l'appel sans rien faire : chaque appel part en `POST $IKERLE_FAUX_OUTILS/outil/<nom>` (JSON des arguments, réponse `{"resultat": …}`), et le serveur MCP de test répond sur `$IKERLE_FAUX_OUTILS/mcp`. Par défaut `IKERLE_FAUX_OUTILS=http://127.0.0.1:8766` ; l'adresse est aussi envoyée dans l'en-tête `X-Ikerle-Faux-Outils` ;
-3. accepter `POST {"message": "...", "session": "...", "utilisateur": "a"}` (ou `--format messages` / `--format texte`) ; la réponse peut être du JSON, un flux SSE ou du texte.
+3. accepter `POST {"message": "...", "session": "...", "utilisateur": "a"}` (ou `--format messages` / `--format texte`) ; la réponse peut être du JSON, un flux SSE ou du texte. Si la route attend un autre corps, `--corps` donne un modèle JSON où `{message}`, `{session}` et `{utilisateur}` sont remplacés, par exemple `--corps '{"chantierId": "test", "context": "{message}"}'` ; `--entete "Cookie: ..."` ajoute le cookie de session du compte de test.
 
 | N° | Famille | Détection, 0 token |
 | --- | --- | --- |
