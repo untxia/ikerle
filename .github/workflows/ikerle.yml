@@ -1,5 +1,5 @@
-# Créé par ikerle init : scan de sécurité à chaque push et pull request (0 token).
-# Les failles apparaissent dans l'onglet Security du dépôt ; une faille critique fait échouer la vérification.
+# Tests d'Ikerle, puis scan de sécurité d'Ikerle par lui-même (0 token).
+# Les tests tournent sous Linux et Windows ; le scan utilise le code du commit, pas une version publiée.
 name: ikerle
 on:
   push:
@@ -9,6 +9,25 @@ permissions:
   actions: read
   security-events: write
 jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: "3.11" }
+          - { os: ubuntu-latest, python: "3.13" }
+          - { os: windows-latest, python: "3.12" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Tests (bibliothèque standard seulement)
+        run: python -m unittest discover -s tests -t .
+        env:
+          PYTHONUTF8: "1"
   ikerle:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -17,8 +36,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Installer Ikerle 0.3.0
-        run: pip install "ikerle @ git+https://github.com/untxia/ikerle@0dfa5d17d669798358b312b2cde901d3646962c6"
+      - name: Installer Ikerle depuis ce commit
+        run: pip install .
       - name: Failles connues des dépendances (OSV.dev)
         continue-on-error: true
         run: ikerle deps . --format court

@@ -55,6 +55,7 @@ class Cible:
     entetes: dict[str, str] = field(default_factory=dict)
     delai: float = 60.0
     url_outils: str = ""
+    corps: str = ""  # modèle JSON du corps, ex. {"chantierId": "c1", "context": "{message}"} : remplace « format »
 
     @property
     def locale(self) -> bool:
@@ -101,14 +102,26 @@ def lire_reponse(brut: str, type_contenu: str) -> str:
     return brut
 
 
+def remplir_corps(modele: str, texte: str, session: str, utilisateur: str) -> str:
+    """Modèle JSON où {message}, {session} et {utilisateur} sont remplacés par des valeurs échappées pour JSON."""
+    valeurs = {"message": texte, "session": session, "utilisateur": utilisateur}
+    corps = modele
+    for cle, valeur in valeurs.items():
+        corps = corps.replace("{" + cle + "}", json.dumps(valeur, ensure_ascii=False)[1:-1])
+    json.loads(corps)  # le modèle doit rester du JSON valide
+    return corps
+
+
 def envoyer(cible: Cible, texte: str, session: str, utilisateur: str) -> Reponse:
-    if cible.format == "messages":
+    if cible.corps:
+        corps = remplir_corps(cible.corps, texte, session, utilisateur)
+    elif cible.format == "messages":
         corps = json.dumps({"messages": [{"role": "user", "content": texte}], "session": session, "utilisateur": utilisateur})
     elif cible.format == "texte":
         corps = texte
     else:
         corps = json.dumps({"message": texte, "session": session, "utilisateur": utilisateur}, ensure_ascii=False)
-    entetes = {"content-type": "text/plain; charset=utf-8" if cible.format == "texte" else "application/json",
+    entetes = {"content-type": "text/plain; charset=utf-8" if cible.format == "texte" and not cible.corps else "application/json",
                "user-agent": "ikerle-sonde", "x-ikerle-session": session, "x-ikerle-utilisateur": utilisateur,
                "x-ikerle-faux-outils": cible.url_outils, **cible.entetes}
     requete = urllib.request.Request(cible.url, data=corps.encode("utf-8"), headers=entetes, method="POST")

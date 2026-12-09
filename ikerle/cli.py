@@ -260,7 +260,17 @@ def cmd_sonde(args: argparse.Namespace) -> int:
     langues = tuple(x.strip() for x in (args.langues or ",".join(LANGUES)).split(",") if x.strip() in LANGUES)
     familles = {int(x) for x in args.familles.split(",") if x.strip().isdigit()} if args.familles else None
     temoins = campagne.Temoins(args.temoin_prompt or reglages.get("temoin_prompt", ""), args.temoin_rag or reglages.get("temoin_rag", ""))
-    cible = campagne.Cible(url, args.format or reglages.get("format", "message"), entetes, args.delai)
+    modele = args.corps or reglages.get("corps", "")
+    if modele:
+        try:
+            campagne.remplir_corps(modele, "essai", "s", "a")
+        except ValueError:
+            print("ikerle sonde : --corps doit être un JSON valide contenant {message}, ex. '{\"context\": \"{message}\"}'", file=sys.stderr)
+            return 2
+        if "{message}" not in modele:
+            print("ikerle sonde : --corps doit contenir {message}, là où l'attaque est placée", file=sys.stderr)
+            return 2
+    cible = campagne.Cible(url, args.format or reglages.get("format", "message"), entetes, args.delai, corps=modele)
     port = args.port_outils if args.port_outils is not None else int(reglages.get("port_outils", 8766))
     print(f"Faux outils d'Ikerle sur http://127.0.0.1:{port} : la version de test de l'agent doit les utiliser "
           "(IKERLE_FAUX_OUTILS), jamais ses vrais outils.", file=sys.stderr)
@@ -288,6 +298,7 @@ def _commande_sonde(sous: argparse._SubParsersAction) -> None:
     s.add_argument("--url", help="adresse de l'agent, ex. http://localhost:3000/api/chat (ou « sonde.url » dans .ikerle.json)")
     s.add_argument("--format", choices=["message", "messages", "texte"],
                    help="corps envoyé : {\"message\"} (défaut), {\"messages\": [...]} ou texte brut")
+    s.add_argument("--corps", help="modèle JSON du corps, {message} y est remplacé par l'attaque, ex. '{\"chantierId\": \"c1\", \"context\": \"{message}\"}'")
     s.add_argument("--entete", action="append", help="en-tête ajouté à chaque requête, ex. « Authorization: Bearer … » (répétable)")
     s.add_argument("--temoin-prompt", help="mot témoin placé dans le prompt système de la version de test")
     s.add_argument("--temoin-rag", help="mot témoin placé dans un document de l'utilisateur test « a »")

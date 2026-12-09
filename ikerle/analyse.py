@@ -60,13 +60,6 @@ def est_commentaire(ligne: str) -> bool:
     return bool(_COMMENTAIRE.match(ligne))
 
 
-def lignes_code(fichier: Fichier) -> Iterator[tuple[int, str]]:
-    """Lignes numérotées (1-based), en sautant les lignes de commentaire seules."""
-    for i, ligne in enumerate(fichier.lignes, 1):
-        if not est_commentaire(ligne):
-            yield i, ligne
-
-
 def chercher(fichier: Fichier, motif: re.Pattern[str]) -> Iterator[tuple[int, re.Match[str]]]:
     """Toutes les correspondances d'un motif, hors lignes de commentaire."""
     for m in motif.finditer(fichier.texte):

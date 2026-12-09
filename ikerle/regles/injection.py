@@ -181,10 +181,29 @@ NOMS_INVISIBLES = {
 COMMENTAIRE_HTML = re.compile(r"<!--(.*?)-->", re.DOTALL)
 
 
+def _emoji(c: str) -> bool:
+    return c >= "\U0001f000" or "\u2600" <= c <= "\u27bf" or c == "\ufe0f"
+
+
+def _legitime(texte: str, i: int, fichier: Fichier) -> bool:
+    """Emoji composés (🧑\u200d💼, drapeaux à étiquettes) et BOM manipulés exprès dans le code : rien de caché."""
+    c = texte[i]
+    if c == "\u200d":
+        return 0 < i < len(texte) - 1 and _emoji(texte[i - 1]) and _emoji(texte[i + 1])
+    if "\U000e0000" <= c <= "\U000e007f":
+        debut = i
+        while debut > 0 and "\U000e0000" <= texte[debut - 1] <= "\U000e007f":
+            debut -= 1
+        return debut > 0 and texte[debut - 1] == "\U0001f3f4"
+    return c == "\ufeff" and fichier.est_code
+
+
 def _b06(fichier: Fichier) -> Iterator[Constat]:
     compte = 0
     for m in INVISIBLES.finditer(fichier.texte):
         c = m.group(0)
+        if _legitime(fichier.texte, m.start(), fichier):
+            continue
         if "\U000e0000" <= c <= "\U000e007f":
             nom = "caractère d'étiquette Unicode (texte caché)"
         elif "\u202a" <= c <= "\u202e" or "\u2066" <= c <= "\u2069":

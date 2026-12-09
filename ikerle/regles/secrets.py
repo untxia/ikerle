@@ -101,6 +101,8 @@ A01 = Regle(
 
 
 def _a02(fichier: Fichier) -> Iterator[Constat]:
+    if fichier.extension in (".md", ".txt"):
+        return  # documentation : un journal qui raconte un ancien incident n'expose aucune clé
     vus: set[int] = set()
     for ligne, m in chercher(fichier, VARIABLE_PUBLIQUE_IA):
         if ligne not in vus:
