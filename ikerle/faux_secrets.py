@@ -37,6 +37,20 @@ def _jwt(role: str) -> str:
 
 
 def generer() -> dict[str, str]:
+    """Faux secrets tirés au hasard, retirés tant que l'un d'eux contient par hasard « xxx », « test »…
+
+    Sinon Ikerle le prendrait pour un exemple de documentation et les tests échoueraient de temps en temps.
+    """
+    from .analyse import ressemble_faux_exemple
+
+    for _ in range(1000):
+        valeurs = _tirer()
+        if not any(ressemble_faux_exemple(v) for v in valeurs.values()):
+            return valeurs
+    raise RuntimeError("faux secrets : 1000 tirages ressemblent tous à un exemple, le générateur est à revoir")
+
+
+def _tirer() -> dict[str, str]:
     """Un jeu complet de faux secrets, différent à chaque appel."""
     return {
         "CLE_ANTHROPIC": "sk" + "-ant" + "-api03-" + _aleatoire(93, _ALNUM + "_-") + "AA",

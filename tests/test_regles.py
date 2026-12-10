@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from ikerle import faux_secrets
+from ikerle.analyse import ressemble_faux_exemple
 from ikerle.demo import ecrire_exemples
 from ikerle.moteur import Reglages, scanner
 from ikerle.regles import CATALOGUE, FAMILLES, regles_actives
@@ -147,3 +148,20 @@ class TestCasLimites(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestClesAleatoires(unittest.TestCase):
+    """Une vraie clé tirée au hasard peut contenir « xxx » ou « test » : elle reste une vraie clé."""
+
+    def test_cle_longue_avec_mot_d_exemple_detectee(self):
+        cle = faux_secrets.generer()["CLE_ANTHROPIC"]
+        piegee = cle[:40] + "xxx" + cle[43:]
+        self.assertFalse(ressemble_faux_exemple(piegee))
+        self.assertTrue(ressemble_faux_exemple("sk" + "-ant-" + "x" * 40))
+        self.assertTrue(ressemble_faux_exemple("sk" + "-ant-api03-your-real-key-goes-here-please-replace-it-now"))
+        self.assertTrue(ressemble_faux_exemple("sk" + "-ant-api03-" + cle[13:80] + "<VOTRE_CLE>"))
+
+    def test_faux_secrets_jamais_pris_pour_un_exemple(self):
+        for _ in range(300):
+            for nom, valeur in faux_secrets.generer().items():
+                self.assertFalse(ressemble_faux_exemple(valeur), nom)

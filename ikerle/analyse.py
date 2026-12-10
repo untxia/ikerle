@@ -40,8 +40,14 @@ MOTS_FAUX_EXEMPLES = (
 )
 
 
+# Marques qu'une suite aléatoire ne produit pas : modèle, variable d'environnement, texte masqué.
+MARQUES_STRUCTURELLES = ("<", ">", "{{", "${", "process.env", "os.environ", "getenv", "env(", "****", "...", "…")
+
+
 def ressemble_faux_exemple(valeur: str) -> bool:
     v = valeur.lower()
+    if len(valeur) >= 60 and entropie(valeur) >= 4.8 and not any(m in v for m in MARQUES_STRUCTURELLES):
+        return False  # vraie clé longue et très aléatoire : « xxx » ou « test » peut y apparaître par hasard
     if any(m in v for m in MOTS_FAUX_EXEMPLES):
         return True
     if len(set(v)) <= 3:  # « aaaaaaaa », « 00000000 »
