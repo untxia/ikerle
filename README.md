@@ -85,7 +85,7 @@ Score = 100 moins les points retirés, minimum 0. Objectif : 90 ou plus avant to
 | --- | --- |
 | `.ikerle.json` | réglages : dossiers exclus, alertes ignorées (raison et date obligatoires), blocage sur « critique » |
 | `.git/hooks/pre-commit` | bloque le commit si une faille critique apparaît dans les fichiers modifiés (0 token) ; respecte `core.hooksPath` |
-| `.github/workflows/ikerle.yml` | à chaque push et pull request : `ikerle deps`, puis scan en SARIF envoyé à l'onglet Security ; une faille critique fait échouer la vérification |
+| `.github/workflows/ikerle.yml` | à chaque push et pull request : `ikerle deps`, puis scan en SARIF envoyé à l'onglet Security (les alertes ignorées avec une raison n'y sont pas envoyées, elles restent dans le rapport Markdown) ; une faille critique fait échouer la vérification |
 | `.claude/settings.json` | Claude Code ne lit ni `.env` ni `~/.ssh` (règle F06) |
 | `.claude/skills/ikerle/SKILL.md` | « vérifie la sécurité » dans Claude Code lance la bonne commande |
 | `CLAUDE.md` | section « Sécurité (Ikerle) » ajoutée à la fin, une seule fois |

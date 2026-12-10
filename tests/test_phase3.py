@@ -138,3 +138,31 @@ class TestRevue(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCacheAbime(unittest.TestCase):
+    def test_entrees_invalides_ecartees(self):
+        dossier = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, dossier)
+        cache = dossier / IKERLE.dossier / "cache-ia.json"
+        cache.parent.mkdir(parents=True)
+        cache.write_text(json.dumps({
+            "bon": {"verdict": "confirme", "raison": "eval sur une entrée"},
+            "texte": {"texte": "réponse gardée"},
+            "inconnu": {"verdict": "tout_va_bien", "raison": "forgé"},
+            "sans_raison": {"verdict": "confirme"},
+            "pas_un_objet": ["confirme"],
+        }), encoding="utf-8")
+        with FauxOllama(repondre_lot("faux_positif")) as faux:
+            t = TriageIA(dossier, IKERLE, ollama_url=faux.url)
+        self.assertEqual(sorted(t._cache), ["bon", "texte"])
+
+    def test_cache_qui_n_est_pas_un_objet(self):
+        dossier = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, dossier)
+        cache = dossier / IKERLE.dossier / "cache-ia.json"
+        cache.parent.mkdir(parents=True)
+        cache.write_text("[1, 2]", encoding="utf-8")
+        with FauxOllama(repondre_lot("faux_positif")) as faux:
+            t = TriageIA(dossier, IKERLE, ollama_url=faux.url)
+        self.assertEqual(t._cache, {})

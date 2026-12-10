@@ -38,6 +38,7 @@ class FauxOllama:
                 self._json({"models": [{"name": faux.modele}]})
 
             def do_POST(self):
+                # ikerle: ignore[D03] faux serveur Ollama des tests : lit la requête du client, pas une réponse de modèle
                 corps = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))) or b"{}")
                 faux.recues.append(corps)
                 texte = faux.repondre(corps.get("messages", []))

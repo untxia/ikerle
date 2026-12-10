@@ -84,12 +84,22 @@ def lire_json(texte: str) -> Optional[dict]:
                 profondeur -= 1
                 if profondeur == 0:
                     try:
+                        # ikerle: ignore[D03] champs vérifiés par l'appelant : verdict hors de VERDICTS ramené à « incertain »
                         valeur = json.loads(texte[debut:i + 1])  # sendo: ignore[S11] verdict hors de VERDICTS ramené à « incertain » dans juger
                     except json.JSONDecodeError:
                         break
                     return valeur if isinstance(valeur, dict) else None
         debut = texte.find("{", debut + 1)
     return None
+
+
+def _entree_valide(v: object) -> bool:
+    """Entrée du cache utilisable : un verdict connu avec sa raison, ou un texte."""
+    if not isinstance(v, dict):
+        return False
+    if "verdict" in v:
+        return v["verdict"] in VERDICTS and isinstance(v.get("raison"), str)
+    return isinstance(v.get("texte"), str)
 
 
 # ---------------------------------------------------------------------------
@@ -190,9 +200,11 @@ class TriageIA:
             self.notes.append(f"{self.fournisseur.nom} ({self.fournisseur.modele}) pris en secours")
         self._chemin_cache = self.racine / profil.dossier / "cache-ia.json"  # rien n'est créé avant enregistrer()
         try:
-            self._cache: dict = json.loads(self._chemin_cache.read_text(encoding="utf-8"))  # sendo: ignore[S11] cache local, pas une réponse du modèle
+            # ikerle: ignore[D03] cache local, entrées filtrées une à une par _entree_valide
+            brut = json.loads(self._chemin_cache.read_text(encoding="utf-8"))  # sendo: ignore[S11] cache local, entrées filtrées par _entree_valide
         except (OSError, ValueError):
-            self._cache = {}
+            brut = {}
+        self._cache: dict = {k: v for k, v in brut.items() if _entree_valide(v)} if isinstance(brut, dict) else {}
 
     @property
     def disponible(self) -> bool:

@@ -138,15 +138,15 @@ class TestDependances(Base):
 
 
 class TestSarif(Base):
-    def test_structure_et_suppressions(self):
-        self.ecrire("agent.py", "import anthropic\nr = eval(x)  # ikerle: ignore[C02] bac à sable de test\nexec(y)\n")
+    def test_structure_sans_les_alertes_ignorees(self):
+        self.ecrire("agent.py", "import anthropic\nr = eval(x)  # ikerle: ignore[C02] bac à sable de test\n\nexec(y)\n")
         res = scanner(self.dossier, reglages=Reglages())
         donnees = rapport.sarif(res)
         self.assertEqual(verifier_sarif(donnees), [])
         resultats = donnees["runs"][0]["results"]
-        supprimes = [r for r in resultats if r.get("suppressions")]
-        self.assertTrue(supprimes)
-        self.assertEqual(supprimes[0]["suppressions"][0]["justification"], "bac à sable de test")
+        lignes = [r["locations"][0]["physicalLocation"]["region"]["startLine"] for r in resultats if r["ruleId"] == "C02"]
+        self.assertNotIn(2, lignes)  # ignorée avec raison : pas d'alerte ouverte sur GitHub
+        self.assertIn(4, lignes)
         code, sortie, _ = self.lancer("scan", str(self.dossier), "--format", "sarif", "--sans-ecriture")
         self.assertEqual(json.loads(sortie)["version"], "2.1.0")
 

@@ -151,9 +151,14 @@ SCHEMA_SARIF = "https://json.schemastore.org/sarif-2.1.0.json"
 
 
 def sarif(resultat: Resultat) -> dict:
-    """SARIF 2.1.0 pour l'onglet Security de GitHub (code scanning). Les alertes ignorées sont marquées « suppressions »."""
+    """SARIF 2.1.0 pour l'onglet Security de GitHub (code scanning).
+
+    Les alertes ignorées avec une raison n'y figurent pas : GitHub en ouvrirait une alerte malgré la raison.
+    Elles restent listées dans le rapport Markdown, avec leur raison.
+    """
     profil = resultat.profil
-    utilisees = sorted({c.regle for c in resultat.constats if c.confiance != Confiance.FAUX_POSITIF})
+    publies = [c for c in resultat.constats if c.confiance != Confiance.FAUX_POSITIF and not c.ignore]
+    utilisees = sorted({c.regle for c in publies})
     regles = []
     for ident in utilisees:
         r = profil.par_id.get(ident)
@@ -171,8 +176,8 @@ def sarif(resultat: Resultat) -> dict:
         })
     index = {r["id"]: i for i, r in enumerate(regles)}
     resultats = []
-    for c in resultat.constats:
-        if c.confiance == Confiance.FAUX_POSITIF or c.regle not in index:
+    for c in publies:
+        if c.regle not in index:
             continue
         niveau, score = NIVEAUX_SARIF[c.gravite]
         suffixe = " (à vérifier)" if c.confiance == Confiance.A_VERIFIER else ""
@@ -186,8 +191,6 @@ def sarif(resultat: Resultat) -> dict:
             "partialFingerprints": {f"{profil.nom}/v1": f"{c.regle}:{c.chemin}:{c.message[:80]}"},
             "properties": {"security-severity": score, "confiance": c.confiance.value},
         }
-        if c.ignore:
-            entree["suppressions"] = [{"kind": "inSource" if "jusqu'au" not in c.raison_ignore else "external", "justification": c.raison_ignore}]
         resultats.append(entree)
     return {
         "$schema": SCHEMA_SARIF,
