@@ -35,7 +35,7 @@ ikerle corrige .                         # explication, patch et preuve pour cha
 ikerle corrige --appliquer A01-3f2a9c    # applique un correctif relu, rescanne, annule si la faille reste
 ikerle veille                            # avis récents sur les paquets IA et MCP → règles proposées (réseau)
 ikerle veille --importer avis.json       # même chose depuis un fichier d'avis, sans réseau
-ikerle veille --activer V001             # active une règle proposée, après relecture (retestée avant)
+ikerle veille --activer V001,V004       # active des règles proposées après relecture (retestées avant) ; ou --activer toutes
 ikerle regles --toutes                   # les 67 vérifications et leurs références OWASP
 ```
 
@@ -156,11 +156,13 @@ Pour chaque faille ouverte (les 20 plus graves par défaut, `--regle A01` pour u
 
 À lancer chaque mois (le scan le rappelle au-delà de 31 jours). Ikerle lit les avis récents de GitHub et d'OSV.dev sur une liste de paquets IA et MCP (SDK Anthropic et OpenAI, MCP, LangChain, LlamaIndex, LiteLLM, CrewAI…), plus les dépendances d'un projet avec `--projet ../mon-projet`. Seuls des noms de paquets publics partent sur le réseau. Sans réseau : `--importer avis.json` (réponse de l'API GitHub ou d'OSV.dev enregistrée ailleurs).
 
-1. Chaque avis nouveau devient une règle proposée `V001` dans `~/.ikerle/veille/proposees/` (ou `$IKERLE_DOSSIER/veille`), avec un exemple vulnérable (version dans la plage touchée) et un exemple sain (version corrigée). Un avis déjà vu, même par l'autre source, n'est pas reproposé.
+1. Les avis nouveaux sont regroupés par paquet : une seule règle proposée `V001` par paquet (vLLM, Gradio…), qui couvre tous ses avis, dans `~/.ikerle/veille/proposees/` (ou `$IKERLE_DOSSIER/veille`). Elle a un exemple vulnérable (version dans une plage touchée) et un exemple sain (version hors de toutes les plages). Un avis déjà vu, même par l'autre source, n'est pas reproposé. Un avis nouveau sur un paquet dont la règle attend encore relecture la complète ; une règle active n'est jamais modifiée sans accord (l'avis nouveau donne une nouvelle règle proposée).
 2. La règle est testée sur ses deux exemples : l'exemple vulnérable doit la déclencher, l'exemple sain doit rester muet.
-3. Rien n'est activé sans accord : `ikerle veille --activer V001` la reteste puis la place dans `actives/`. Elle tourne ensuite dans chaque `ikerle scan`, à 0 token, avec son correctif (« passer X en version 1.4.2 »).
+3. Rien n'est activé sans accord : `ikerle veille --activer V001` (ou `--activer V001,V004`, ou `--activer toutes`) reteste chaque règle puis la place dans `actives/`. Elle tourne ensuite dans chaque `ikerle scan`, à 0 token. Une dépendance touchée donne un seul constat, au niveau de son avis le plus grave, avec le nombre de failles et la version conseillée : la plus petite version corrigée qu'aucun avis connu ne touche. Une règle sur un paquet absent du projet ne signale rien.
 
-`--rediger avis.txt --ia ollama` fait rédiger une règle par l'IA à partir d'un avis en texte libre, sous plafond de tokens ; elle suit le même chemin (testée, proposée, activée après accord). `--liste`, `--tester ID` et `--retirer ID` gèrent les règles. Le rapport JSON contient l'état de la veille, que Zaindari affiche avec la dernière sonde.
+Les règles proposées par la version 1.0 (une par avis) sont regroupées par paquet au passage suivant ; les règles déjà actives ne changent pas.
+
+`--rediger avis.txt --ia ollama` fait rédiger une règle par l'IA à partir d'un avis en texte libre, sous plafond de tokens ; elle suit le même chemin (testée, proposée, activée après accord). `--liste`, `--tester ID` et `--retirer ID` (ou `--retirer V001,V004`, `--retirer toutes`) gèrent les règles. Le rapport JSON contient l'état de la veille, que Zaindari affiche avec la dernière sonde.
 
 ## Tests
 

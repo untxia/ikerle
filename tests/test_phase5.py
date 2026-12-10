@@ -180,7 +180,7 @@ class TestReglesDeVeille(Base):
         resultat = scanner(self.projet, profil=profil_courant())
         (c,) = [c for c in resultat.ouverts if c.regle == "V001"]
         self.assertEqual((c.chemin, c.gravite.libelle, c.confiance.value), ("package-lock.json", "critique", "sûre"))
-        self.assertIn("corrigé en 1.4.2", c.message)
+        self.assertIn("passer en 1.4.2 ou plus récente", c.message)
 
         self.verrou_npm("exemple-mcp", "1.4.2")
         self.assertFalse(any(c.regle == "V001" for c in scanner(self.projet, profil=profil_courant()).constats))
@@ -239,6 +239,83 @@ class TestReglesDeVeille(Base):
         self.assertEqual(R.lire("actives"), [])
 
 
+def avis_github(numero: int, plage: str, corrigee: str, gravite: str = "high", paquet: str = "exemple-mcp") -> dict:
+    """Avis fictif de plus, au format GitHub, pour un même paquet."""
+    return {**AVIS_GITHUB, "ghsa_id": f"GHSA-test-0000-{numero:04d}", "cve_id": f"CVE-0000-{numero:05d}", "severity": gravite,
+            "summary": f"EXEMPLE FICTIF n° {numero} : faille dans un serveur MCP",
+            "vulnerabilities": [{"package": {"ecosystem": "npm", "name": paquet}, "vulnerable_version_range": plage,
+                                 "first_patched_version": corrigee}]}
+
+
+class TestUneRegleParPaquet(Base):
+    def test_avis_d_un_meme_paquet_regroupes(self):
+        passage = self.importer([AVIS_GITHUB, avis_github(2, "< 2.0.0", "2.0.0", "moderate"),
+                                 avis_github(3, ">= 1.3.0, < 1.3.5", "1.3.5", "low"), avis_github(4, "< 0.5.0", "0.5.0", paquet="autre-mcp")])
+        self.assertEqual((passage.nouvelles, len(passage.proposees)), (4, 2))
+        (d,) = [d for d in passage.proposees if d["paquet"] == "exemple-mcp"]
+        self.assertEqual((d["id"], len(d["avis"]), d["gravite"], d["corrigee"]), ("V001", 3, "critique", "2.0.0"))
+        self.assertTrue(d["teste"]["reussi"], d["teste"])
+        self.assertIn("V001,V002", passage.resume())
+        self.assertIn("exemple-mcp (npm) : 3 avis", passage.resume())
+
+        self.assertTrue(veille.activer("V001")[0])
+        self.verrou_npm("exemple-mcp", "1.3.2")  # touché par les trois avis : un seul constat, au niveau du plus grave
+        (c,) = [c for c in scanner(self.projet, profil=profil_courant()).constats if c.regle == "V001"]
+        self.assertEqual(c.gravite.libelle, "critique")
+        self.assertIn("3 failles connues (1 critique, 1 moyenne, 1 faible)", c.message)
+        self.assertIn("passer en 2.0.0 ou plus récente", c.message)
+        self.verrou_npm("exemple-mcp", "1.5.0")  # touché par le seul avis moyen
+        (c,) = [c for c in scanner(self.projet, profil=profil_courant()).constats if c.regle == "V001"]
+        self.assertEqual(c.gravite.libelle, "moyenne")
+        self.assertIn("passer en 2.0.0 ou plus récente", c.message)
+        self.verrou_npm("exemple-mcp", "2.0.0")
+        self.assertFalse(any(c.regle == "V001" for c in scanner(self.projet, profil=profil_courant()).constats))
+
+    def test_beaucoup_d_avis_dont_un_sans_correctif(self):
+        avis = [avis_github(10 + i, f">= 0.{i}.0, < 0.{i}.3", f"0.{i}.3", ("low", "moderate", "high", "critical")[i % 4])
+                for i in range(40)] + [avis_github(99, ">= 0.39.0", "")]
+        (d,) = self.importer(avis).proposees
+        self.assertEqual(len(d["avis"]), 41)
+        self.assertTrue(d["teste"]["reussi"], d["teste"])
+        self.assertIn("version conseillée dans le constat", d["correctif"], "l'avis sans correctif touche les versions récentes")
+        self.assertTrue(veille.activer(d["id"])[0])
+        self.verrou_npm("exemple-mcp", "0.39.1")
+        (c,) = [c for c in scanner(self.projet, profil=profil_courant()).constats if c.regle == d["id"]]
+        self.assertIn("2 failles connues", c.message)
+        self.assertIn("aucune version sans faille connue à ce jour", c.message)
+        self.verrou_npm("exemple-mcp", "0.20.1")  # 0.20.3 corrige et n'est touchée par aucun autre avis
+        (c,) = [c for c in scanner(self.projet, profil=profil_courant()).constats if c.regle == d["id"]]
+        self.assertIn("passer en 0.20.3 ou plus récente", c.message)
+
+    def test_avis_nouveau_complete_la_regle_proposee_mais_pas_l_active(self):
+        self.importer([AVIS_GITHUB])
+        (d,) = self.importer([avis_github(2, "< 2.0.0", "2.0.0")]).proposees
+        self.assertEqual((d["id"], len(d["avis"])), ("V001", 2), "règle encore proposée : complétée")
+        self.assertTrue(veille.activer("V001")[0])
+        avant = (R.dossier_veille() / "actives" / "V001.json").read_text(encoding="utf-8")
+        (d,) = self.importer([avis_github(3, "< 3.0.0", "3.0.0")]).proposees
+        self.assertEqual((d["id"], len(d["avis"])), ("V002", 1), "règle active : jamais modifiée sans accord")
+        self.assertEqual((R.dossier_veille() / "actives" / "V001.json").read_text(encoding="utf-8"), avant)
+
+    def test_regles_d_une_version_precedente_regroupees(self):
+        for i, menace in enumerate([S.depuis_github(AVIS_GITHUB)[0], S.depuis_github(avis_github(2, "< 2.0.0", "2.0.0"))[0],
+                                    S.depuis_github(avis_github(3, "< 0.5.0", "0.5.0", paquet="autre-mcp"))[0],
+                                    S.depuis_github(avis_github(4, "< 3.0.0", "3.0.0"))[0]], start=1):
+            ancienne = R.depuis_menace(menace, f"V{i:03d}")
+            for champ in ("avis",):  # format 1.0 : un avis par règle, sans liste « avis »
+                ancienne.pop(champ)
+            R.ecrire(ancienne, "proposees")
+        actif = R.trouver("V004")[0]
+        R.ecrire(actif, "actives")
+        R.effacer(actif, "proposees")
+        passage = self.importer([])
+        self.assertEqual(passage.regroupees, (2, 1))
+        self.assertEqual(sorted(d["id"] for d in R.lire("proposees")), ["V001", "V003"])
+        self.assertEqual(len(R.trouver("V001")[0]["avis"]), 2)
+        self.assertEqual(R.trouver("V004")[1], "actives")
+        self.assertIn("regroupées V001, V002 dans V001", (R.dossier_veille() / "journal.log").read_text(encoding="utf-8"))
+
+
 class TestCommandeVeille(Base):
     def test_liste_importer_activer(self):
         avis = self.tmp / "avis.json"
@@ -256,6 +333,21 @@ class TestCommandeVeille(Base):
         self.assertIn("V001", sortie)
         self.assertIn("plus 1 règle(s) de veille active(s)", sortie)
         self.assertEqual(self.lancer("veille", "--tester", "V404")[0], 2)
+
+    def test_activer_et_retirer_en_lot(self):
+        self.importer([AVIS_GITHUB, avis_github(2, "< 0.5.0", "0.5.0", paquet="autre-mcp"), avis_github(3, "< 1.0", "1.0", paquet="troisieme")])
+        code, sortie, _ = self.lancer("veille", "--activer", "v001,V002")
+        self.assertEqual(code, 0, sortie)
+        self.assertIn("2 règle(s) sur 2 activée(s)", sortie)
+        code, sortie, _ = self.lancer("veille", "--activer", "toutes")
+        self.assertEqual(code, 0, sortie)
+        self.assertEqual(sorted(d["id"] for d in R.lire("actives")), ["V001", "V002", "V003"])
+        self.assertEqual(self.lancer("veille", "--activer", "toutes")[0], 2, "plus rien à activer")
+        code, sortie, _ = self.lancer("veille", "--activer", "V001,V404")
+        self.assertEqual(code, 1)
+        self.assertIn("V404 introuvable", sortie)
+        code, sortie, _ = self.lancer("veille", "--retirer", "toutes")
+        self.assertEqual((code, R.lire("actives")), (0, []), sortie)
 
 
 SAIN_APRES = {"A01", "C07", "D01", "F06", "G01", "I05"}

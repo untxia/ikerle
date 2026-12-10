@@ -3,8 +3,10 @@
 Un passage de veille (``ikerle veille``, à lancer chaque mois) :
 
 1. lit les avis récents (GitHub, OSV.dev, ou un fichier importé) sur les paquets IA et MCP surveillés ;
-2. propose une règle par avis nouveau, avec un exemple vulnérable et un exemple sain générés ;
-3. teste chaque règle sur ses deux exemples ; rien n'est activé sans ``ikerle veille --activer V001``.
+2. regroupe les avis nouveaux par paquet : une règle proposée par paquet, avec un exemple vulnérable et un
+   exemple sain générés (un avis nouveau sur un paquet déjà proposé complète sa règle) ;
+3. teste chaque règle sur ses deux exemples ; rien n'est activé sans ``ikerle veille --activer V001``
+   (ou ``--activer V001,V004``, ou ``--activer toutes``).
 
 Les règles actives tournent ensuite dans chaque ``ikerle scan``, à 0 token.
 """
@@ -45,42 +47,71 @@ class Passage:
     lues: int = 0  # menaces lues
     retenues: int = 0  # touchant un paquet surveillé ou parlant d'IA
     deja_vues: int = 0
-    proposees: list[dict] = field(default_factory=list)  # règles écrites dans proposees/
+    nouvelles: int = 0  # avis nouveaux, répartis dans les règles proposées
+    proposees: list[dict] = field(default_factory=list)  # règles écrites ou complétées dans proposees/
+    regroupees: tuple[int, int] = (0, 0)  # anciennes règles proposées fusionnées par paquet : (avant, après)
     erreurs: list[str] = field(default_factory=list)
 
     def resume(self) -> str:
+        repartis = (f"{self.nouvelles} nouveaux, regroupés en {len(self.proposees)} règle(s) proposée(s) (une par paquet)"
+                    if self.nouvelles else "aucun avis nouveau")
         lignes = [f"Veille du {self.date[:10]} ({self.source}) : {self.lues} avis lus, {self.retenues} sur des paquets IA ou MCP, "
-                  f"{self.deja_vues} déjà connus, {len(self.proposees)} règle(s) proposée(s)."]
-        for d in self.proposees:
-            test = d.get("teste", {})
-            lignes.append(f"  {d['id']}  {d['gravite']:<8} {'testée' if test.get('reussi') else 'à revoir'}  {d['titre']}")
-            lignes.append(f"        source : {d['source'].get('nom')} {d['source'].get('id')} · correctif : {d['correctif']}")
+                  f"{self.deja_vues} déjà connus, {repartis}."]
+        a_relire = self.proposees
+        if self.regroupees[0]:
+            lignes.append(f"Les {self.regroupees[0]} règles proposées par une version précédente sont regroupées en {self.regroupees[1]} "
+                          "(une par paquet) ; les règles actives n'ont pas changé.")
+            a_relire = R.lire("proposees")
+            lignes.append(f"Règles proposées, à relire : {len(a_relire)}")
+        for d in sorted(a_relire, key=lambda r: (-R.gravite(r.get("gravite", "")).rang, -len(R.avis_de(r)), r["id"])):
+            lignes.append(ligne_regle(d))
         lignes += [f"  attention : {e}" for e in self.erreurs]
-        if self.proposees:
-            lignes.append(f"Rien n'est activé. Après relecture : ikerle veille --activer {self.proposees[0]['id']} (la règle est retestée avant).")
+        if a_relire:
+            exemple = ",".join(d["id"] for d in sorted(a_relire, key=lambda r: r["id"])[:2])
+            lignes.append(f"Rien n'est activé. Après relecture : ikerle veille --activer {exemple} ou ikerle veille --activer toutes "
+                          "(chaque règle est retestée avant). Une règle sur un paquet absent de tes projets ne signale rien et ne coûte rien.")
         return "\n".join(lignes)
+
+
+def ligne_regle(d: dict) -> str:
+    test = "testée" if d.get("teste", {}).get("reussi") else "à revoir"
+    if d.get("type") == "dependance":
+        nombre = len(R.avis_de(d))
+        quoi = f"{d['paquet']} ({d['ecosysteme']}) : {nombre} avis" if nombre > 1 else d.get("titre", "")
+        return f"  {d['id']}  {d.get('gravite', ''):<8} {test:<8}  {quoi} · {d.get('correctif', '')}"
+    return f"  {d['id']}  {d.get('gravite', ''):<8} {test:<8}  {d.get('titre', '')} · {d.get('correctif', '')}"
 
 
 def passer(menaces: list[dict], source: str, supplementaires: Iterable[tuple[str, str]] = (),
            erreurs: Optional[list[str]] = None, ecrire: bool = True) -> Passage:
-    """Transforme les menaces lues en règles proposées (dédoublonnées, testées) et met à jour l'état."""
+    """Transforme les menaces lues en règles proposées (dédoublonnées, une par paquet, testées) et met à jour l'état."""
     etat = lire_etat()
     maintenant = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     p = Passage(maintenant, source, lues=len(menaces), erreurs=list(erreurs or []))
+    if ecrire:
+        p.regroupees = R.regrouper_proposees()
     paquets = S.liste_surveillee(supplementaires)
     retenues = [m for m in menaces if S.surveille(m, paquets)]
     p.retenues = len(retenues)
     vus = set(etat.get("vus", []))
     nouvelles = S.premiere(retenues, vus)
     p.deja_vues = p.retenues - len(nouvelles)
+    p.nouvelles = len(nouvelles)
+    par_paquet: dict[tuple[str, str], list[dict]] = {}
     for m in nouvelles:
-        d = R.depuis_menace(m, R.prochain_id() if ecrire else f"V{900 + len(p.proposees):03d}")
+        par_paquet.setdefault((m["ecosysteme"], m["paquet"].lower()), []).append(m)
+        vus.update(S.cle(m))
+    proposees = {R.paquet_de(d): d for d in R.lire("proposees") if R.paquet_de(d)} if ecrire else {}
+    for cle_paquet, groupe in par_paquet.items():
+        if cle_paquet in proposees:  # encore en attente de relecture : on la complète plutôt que d'en ajouter une
+            d = R.ajouter_avis(proposees[cle_paquet], groupe)
+        else:
+            d = R.depuis_menaces(groupe, R.prochain_id() if ecrire else f"V{900 + len(p.proposees):03d}")
         ok, detail = R.tester(d)
         d["teste"] = {"date": dt.date.today().isoformat(), "reussi": ok, "detail": detail}
         if ecrire:
             R.ecrire(d, "proposees")
         p.proposees.append(d)
-        vus.update(S.cle(m))
     if ecrire:
         if not p.erreurs or p.lues:  # un passage sans réseau ni avis ne fait pas avancer la date
             etat["derniere"] = maintenant
@@ -89,7 +120,7 @@ def passer(menaces: list[dict], source: str, supplementaires: Iterable[tuple[str
                                                 "erreurs": len(p.erreurs)})
         etat["passages"] = etat["passages"][-24:]
         ecrire_etat(etat)
-        R.journaliser(f"veille {source} : {p.lues} avis lus, {len(p.proposees)} règle(s) proposée(s)")
+        R.journaliser(f"veille {source} : {p.lues} avis lus, {p.nouvelles} nouveaux, {len(p.proposees)} règle(s) proposée(s) ou complétée(s)")
     return p
 
 
@@ -157,19 +188,28 @@ def resume() -> dict:
 
 
 def liste() -> str:
+    if (R.dossier_veille() / "proposees").is_dir():
+        R.regrouper_proposees()
     r = resume()
     lignes = [f"Veille : dossier {R.dossier_veille()}",
               "Dernier passage : " + (f"{r['derniere'][:10]} (il y a {r['jours']} jours)" if r["derniere"] else "jamais")]
     for etat, titre in (("actives", "Actives (appliquées à chaque scan)"), ("proposees", "Proposées (à relire puis activer)")):
         regles = R.lire(etat)
         lignes.append(f"\n{titre} : {len(regles)}")
-        for d in regles:
-            test = d.get("teste", {})
-            lignes.append(f"  {d['id']}  {d.get('gravite', ''):<8} {'test réussi' if test.get('reussi') else 'test à revoir':<14} {d.get('titre', '')}")
-            lignes.append(f"        {d.get('source', {}).get('nom', '')} {d.get('source', {}).get('id', '')} · {d.get('correctif', '')}")
+        lignes += [ligne_regle(d) for d in regles]
+    if r["proposees"]:
+        lignes.append("\nActiver : ikerle veille --activer V001,V002 ou --activer toutes. Détail d'une règle : "
+                      f"{R.dossier_veille() / 'proposees'} (un fichier JSON par règle).")
     if r["a_relancer"]:
         lignes.append(f"\nDernier passage il y a plus de {INTERVALLE_JOURS} jours : relancer « ikerle veille ».")
     return "\n".join(lignes)
+
+
+def ids_demandes(texte: str, etat: str) -> list[str]:
+    """« V001,v004 » → [V001, V004] ; « toutes » → toutes les règles de l'état donné (proposées ou actives)."""
+    if texte.strip().lower() in ("toutes", "tout", "all"):
+        return [d["id"] for d in R.lire(etat)]
+    return [i.strip().upper() for i in texte.replace(";", ",").split(",") if i.strip()]
 
 
 actives = R.actives

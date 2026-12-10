@@ -99,8 +99,51 @@ def version_dans(plage: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+def avis_de(d: dict) -> list[dict]:
+    """Avis couverts par une règle de dépendance : la liste « avis », ou l'avis unique d'une règle plus ancienne."""
+    if d.get("avis"):
+        return list(d["avis"])
+    return [{"ids": d.get("ids") or [d["source"].get("id", "")], "resume": d.get("resume") or d.get("titre", ""),
+             "plages": d["plages"], "corrigee": d.get("corrigee", ""), "gravite": d.get("gravite", ""), "source": d["source"]}]
+
+
+def version_conseillee(avis: list[dict], actuelle: str = "") -> str:
+    """La plus petite version corrigée, plus récente que la version actuelle, qui n'est touchée par aucun avis du paquet.
+
+    « » quand aucune ne l'est (par exemple un avis récent sans correctif touche toutes les versions suivantes).
+    """
+    candidates = sorted({a["corrigee"] for a in avis if a.get("corrigee") and (not actuelle or _comparer(version(a["corrigee"]), version(actuelle)) > 0)},
+                        key=version)
+    return next((c for c in candidates if not any(dans_plage(c, p) for a in avis for p in a["plages"])), "")
+
+
+def _pluriel(nombre: int, mot: str) -> str:
+    return f"{nombre} {mot}{'s' if nombre > 1 and not mot.endswith(('s', 'x')) else ''}"
+
+
+def message_dependance(nom: str, v: str, touches: list[dict], avis: Optional[list[dict]] = None) -> str:
+    """Un seul constat par dépendance, quel que soit le nombre d'avis qui la touchent."""
+    cible = version_conseillee(avis or touches, v)
+    corrigent = [a["corrigee"] for a in touches if a.get("corrigee")]
+    if cible:
+        conseil = f"passer en {cible} ou plus récente"
+    elif len(corrigent) == len(touches):  # ces failles-là sont corrigées, mais d'autres, sans correctif, touchent les versions suivantes
+        conseil = (f"passer au moins en {max(corrigent, key=version)} corrige "
+                   f"{'cette faille' if len(touches) == 1 else 'ces failles'} ; aucune version sans faille connue à ce jour")
+    else:
+        conseil = "aucune version sans faille connue à ce jour"
+    if len(touches) == 1:
+        a = touches[0]
+        return f"{nom} {v} : {a['resume']} ({a['source'].get('id', '')}) ; {conseil}"
+    graves = sorted(touches, key=lambda a: gravite(a.get("gravite", "")).rang, reverse=True)
+    par_gravite = ", ".join(_pluriel(n, g.libelle) for g, n in (
+        (g, sum(1 for a in touches if gravite(a.get("gravite", "")) is g)) for g in Gravite) if n)
+    ids = ", ".join(a["source"].get("id", "") for a in graves[:3]) + (" …" if len(graves) > 3 else "")
+    return f"{nom} {v} : {len(touches)} failles connues ({par_gravite}), dont « {graves[0]['resume']} » ({ids}) ; {conseil}"
+
+
 def _detecter_dependance(d: dict):
-    ecosysteme, nom, plages = d["ecosysteme"], d["paquet"].lower(), d["plages"]
+    ecosysteme, nom, avis = d["ecosysteme"], d["paquet"].lower(), avis_de(d)
 
     def detecter(projet: Projet) -> Iterator[Constat]:
         vues = set()
@@ -108,10 +151,11 @@ def _detecter_dependance(d: dict):
             if dep.ecosysteme != ecosysteme or dep.nom.lower() != nom or (dep.chemin, dep.version) in vues:
                 continue
             vues.add((dep.chemin, dep.version))
-            if any(dans_plage(dep.version, p) for p in plages):
-                corrige = f", corrigé en {d['corrigee']}" if d.get("corrigee") else ", pas encore de version corrigée"
-                yield regle.constat(dep.chemin, dep.ligne, f"{nom} {dep.version} : {d['resume']} ({d['source']['id']}{corrige})",
-                                    confiance=Confiance.SURE)
+            touches = [a for a in avis if any(dans_plage(dep.version, p) for p in a["plages"])]
+            if touches:
+                pire = max((gravite(a.get("gravite", "")) for a in touches), key=lambda g: g.rang)
+                yield regle.constat(dep.chemin, dep.ligne, message_dependance(nom, dep.version, touches, avis),
+                                    confiance=Confiance.SURE, gravite=pire)
 
     regle = _regle(d, detecter, "projet")
     return regle
@@ -207,20 +251,67 @@ def exemples_dependance(d: dict) -> None:
         d["exemple_sain"] = _fichier_dependance(d["ecosysteme"], d["paquet"] if sain else "autre-paquet", sain or "1.0.0")
 
 
-def depuis_menace(menace: dict, id_: str) -> dict:
-    """Règle de dépendance proposée pour une menace normalisée (voir ``sources``)."""
-    paquet, corrigee = menace["paquet"], menace.get("corrigee", "")
-    correctif = (f"Passer {paquet} en version {corrigee} ou plus récente, puis relancer les tests." if corrigee else
-                 f"Pas encore de version corrigée : retirer {paquet} ou isoler son usage, et suivre {menace['source'].get('url') or menace['source']['id']}.")
-    d = {
-        "id": id_, "titre": f"{paquet} : {menace['resume'] or menace['source']['id']}"[:140], "gravite": menace["gravite"],
-        "owasp": list(OWASP_DEPENDANCE), "type": "dependance", "source": menace["source"], "ids": menace["ids"],
-        "resume": menace["resume"] or menace["source"]["id"], "correctif": correctif, "ecosysteme": menace["ecosysteme"],
-        "paquet": paquet, "plages": menace["plages"], "corrigee": corrigee, "etat": "proposee",
-        "proposee_le": dt.date.today().isoformat(),
-    }
+def _avis(menace: dict) -> dict:
+    return {"ids": menace["ids"], "resume": menace["resume"] or menace["source"]["id"], "plages": menace["plages"],
+            "corrigee": menace.get("corrigee", ""), "gravite": menace["gravite"], "source": menace["source"]}
+
+
+def completer(d: dict) -> dict:
+    """Recalcule titre, gravité, plages, correctif et exemples d'une règle de dépendance à partir de ses avis."""
+    avis, paquet = d["avis"], d["paquet"]
+    pire = max((gravite(a.get("gravite", "")) for a in avis), key=lambda g: g.rang)
+    corrigees = sorted({a["corrigee"] for a in avis if a.get("corrigee")}, key=version)
+    # la version corrigée la plus récente, si aucun avis (même sans correctif) ne la touche
+    cible = corrigees[-1] if corrigees and not any(dans_plage(corrigees[-1], p) for a in avis for p in a["plages"]) else ""
+    sans = sum(1 for a in avis if not a.get("corrigee"))
+    suivre = avis[0]["source"].get("url") or avis[0]["source"].get("id", "") if len(avis) == 1 else "ses avis GitHub"
+    if cible:
+        correctif = f"Passer {paquet} en version {cible} ou plus récente, puis relancer les tests."
+    elif corrigees:
+        correctif = (f"Passer {paquet} à la version conseillée dans le constat, puis relancer les tests ; "
+                     f"{_pluriel(sans, 'avis')} sans correctif {'touchent' if sans > 1 else 'touche'} les versions les plus récentes : suivre {suivre}.")
+    else:
+        correctif = f"Pas encore de version corrigée : retirer {paquet} ou isoler son usage, et suivre {suivre}."
+    if len(avis) == 1:
+        a = avis[0]
+        titre, source, resume = f"{paquet} : {a['resume']}", a["source"], a["resume"]
+    else:
+        titre = f"{paquet} : {len(avis)} failles connues, la plus grave {pire.libelle}"
+        noms = sorted({a["source"].get("nom", "") for a in avis if a["source"].get("nom")})
+        source = {"nom": " et ".join(noms), "id": f"{len(avis)} avis", "url": "", "date": max(a["source"].get("date", "") for a in avis)}
+        resume = f"{len(avis)} avis sur {paquet}"
+    d.update({"titre": titre[:140], "gravite": pire.libelle, "source": source, "resume": resume, "correctif": correctif,
+              "ids": [i for a in avis for i in a["ids"]], "plages": [p for a in avis for p in a["plages"]], "corrigee": cible})
+    d.pop("exemple_vulnerable", None)
+    d.pop("exemple_sain", None)
     exemples_dependance(d)
     return d
+
+
+def depuis_menaces(menaces: list[dict], id_: str) -> dict:
+    """Une règle de dépendance pour un paquet, qui couvre tous ses avis (voir ``sources``)."""
+    m = menaces[0]
+    d = {"id": id_, "owasp": list(OWASP_DEPENDANCE), "type": "dependance", "ecosysteme": m["ecosysteme"], "paquet": m["paquet"],
+         "avis": [_avis(x) for x in menaces], "etat": "proposee", "proposee_le": dt.date.today().isoformat()}
+    return completer(d)
+
+
+def depuis_menace(menace: dict, id_: str) -> dict:
+    """Règle de dépendance proposée pour une menace normalisée (voir ``sources``)."""
+    return depuis_menaces([menace], id_)
+
+
+def ajouter_avis(d: dict, menaces: list[dict]) -> dict:
+    """Ajoute des avis à une règle encore proposée (une règle active n'est jamais modifiée en silence)."""
+    d["avis"] = avis_de(d) + [_avis(m) for m in menaces]
+    d.pop("teste", None)
+    return completer(d)
+
+
+def paquet_de(d: dict) -> Optional[tuple[str, str]]:
+    if d.get("type") == "dependance" and d.get("ecosysteme") and d.get("paquet"):
+        return d["ecosysteme"], d["paquet"].lower()
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -290,6 +381,40 @@ def prochain_id() -> str:
 def journaliser(action: str) -> None:
     with open(dossier_veille() / "journal.log", "a", encoding="utf-8") as f:
         f.write(f"{dt.datetime.now().astimezone().isoformat(timespec='seconds')} {action}\n")
+
+
+def effacer(d: dict, etat: str) -> None:
+    (_sous_dossier(etat) / f"{d['id']}.json").unlink(missing_ok=True)
+
+
+def regrouper_proposees() -> tuple[int, int]:
+    """Fusionne les règles de dépendance proposées d'un même paquet en une seule (celle au plus petit numéro).
+
+    Ne touche qu'aux règles proposées : les règles actives restent telles que l'utilisateur les a validées.
+    Renvoie (règles avant, règles après) pour les paquets regroupés.
+    """
+    groupes: dict[tuple[str, str], list[dict]] = {}
+    for d in lire("proposees"):
+        cle_paquet = paquet_de(d)
+        if cle_paquet:
+            groupes.setdefault(cle_paquet, []).append(d)
+    avant = apres = 0
+    for regles_paquet in groupes.values():
+        if len(regles_paquet) < 2:
+            continue
+        regles_paquet.sort(key=lambda r: r["id"])
+        garde = regles_paquet[0]
+        garde["avis"] = [a for r in regles_paquet for a in avis_de(r)]
+        garde.pop("teste", None)
+        completer(garde)
+        ok, detail = tester(garde)
+        garde["teste"] = {"date": dt.date.today().isoformat(), "reussi": ok, "detail": detail}
+        ecrire(garde, "proposees")
+        for r in regles_paquet[1:]:
+            effacer(r, "proposees")
+        journaliser(f"regroupées {', '.join(r['id'] for r in regles_paquet)} dans {garde['id']} ({garde['paquet']})")
+        avant, apres = avant + len(regles_paquet), apres + 1
+    return avant, apres
 
 
 def activer(id_: str) -> tuple[bool, str]:

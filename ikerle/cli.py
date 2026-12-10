@@ -319,18 +319,30 @@ def _commande_sonde(sous: argparse._SubParsersAction) -> None:
 def cmd_veille(args: argparse.Namespace) -> int:
     from . import veille
     ecrire = not args.sans_ecriture
-    if args.activer or args.retirer or args.tester:
-        id_ = (args.activer or args.retirer or args.tester).upper()
-        if args.tester:
-            d, _ = veille.trouver(id_)
-            if d is None:
-                print(f"ikerle veille : {id_} introuvable", file=sys.stderr)
-                return 2
-            ok, detail = veille.tester(d)
-        else:
-            ok, detail = (veille.activer if args.activer else veille.retirer)(id_)
+    if args.tester:
+        id_ = args.tester.upper()
+        d, _ = veille.trouver(id_)
+        if d is None:
+            print(f"ikerle veille : {id_} introuvable", file=sys.stderr)
+            return 2
+        ok, detail = veille.tester(d)
         print(("OK " if ok else "Échec ") + detail)
         return 0 if ok else 1
+    if args.activer or args.retirer:
+        if args.activer:
+            veille.R.regrouper_proposees()
+        ids = veille.ids_demandes(args.activer or args.retirer, "proposees" if args.activer else "actives")
+        if not ids:
+            print("ikerle veille : aucune règle à " + ("activer" if args.activer else "retirer"), file=sys.stderr)
+            return 2
+        reussies = 0
+        for id_ in ids:
+            ok, detail = (veille.activer if args.activer else veille.retirer)(id_)
+            reussies += ok
+            print(("OK " if ok else "Échec ") + detail)
+        if len(ids) > 1:
+            print(f"{reussies} règle(s) sur {len(ids)} " + ("activée(s)" if args.activer else "retirée(s)") + ".")
+        return 0 if reussies == len(ids) else 1
     if args.liste or args.hors_ligne:
         print(veille.liste())
         return 0
@@ -398,8 +410,8 @@ def _commandes_phase_5(sous: argparse._SubParsersAction) -> None:
     v.add_argument("--projet", metavar="DOSSIER", help="surveiller aussi les dépendances exactes de ce projet")
     v.add_argument("--sources", default="github,osv", help="sources interrogées (défaut : github,osv)")
     v.add_argument("--tester", metavar="ID", help="rejouer le test d'une règle sur ses deux exemples")
-    v.add_argument("--activer", metavar="ID", help="activer une règle proposée (retestée avant)")
-    v.add_argument("--retirer", metavar="ID", help="retirer une règle proposée ou active")
+    v.add_argument("--activer", metavar="ID", help="activer des règles proposées, retestées avant : V001, V001,V004 ou toutes")
+    v.add_argument("--retirer", metavar="ID", help="retirer des règles proposées ou actives : V001, V001,V004 ou toutes (les actives)")
     v.add_argument("--rediger", metavar="FICHIER", help="faire rédiger une règle par l'IA à partir d'un avis en texte")
     v.add_argument("--ia", choices=["ollama", "haiku"], default="ollama", help="modèle pour --rediger (défaut : Ollama local)")
     v.add_argument("--budget", type=int, default=20000, help="plafond de tokens pour --rediger (défaut 20000)")
