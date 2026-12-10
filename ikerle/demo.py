@@ -118,7 +118,7 @@ def essayer_hook(dossier: Path) -> dict:
     git = ["git", "-c", "user.email=demo@ikerle.example", "-c", "user.name=ikerle demo", "-c", "commit.gpgsign=false"]
 
     def lancer(*args: str) -> subprocess.CompletedProcess:
-        return subprocess.run([*git, *args], cwd=dossier, capture_output=True, text=True, env=env, timeout=120)
+        return subprocess.run([*git, *args], cwd=dossier, capture_output=True, encoding="utf-8", errors="replace", env=env, timeout=120)
 
     lancer("init", "-q")
     demarrage.plan(dossier).appliquer()

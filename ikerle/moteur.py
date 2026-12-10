@@ -131,15 +131,20 @@ def collecter(racine: Path, reglages: Reglages, seulement: Optional[set[str]] = 
 
 
 def fichiers_modifies(racine: Path) -> set[str]:
-    """Fichiers modifiés, indexés ou nouveaux d'après git (pour --changed)."""
+    """Fichiers modifiés, indexés ou nouveaux d'après git (pour --changed).
+
+    ``-z`` donne les chemins bruts en UTF-8 : sans lui, git échappe les noms accentués (« donn\\303\\251es.py »)
+    et le fichier échapperait au hook.
+    """
     resultat: set[str] = set()
-    for args in (["diff", "--name-only", "HEAD"], ["diff", "--name-only", "--cached"], ["ls-files", "--others", "--exclude-standard"]):
+    for args in (["diff", "--name-only", "-z", "HEAD"], ["diff", "--name-only", "-z", "--cached"],
+                 ["ls-files", "-z", "--others", "--exclude-standard"]):
         try:
-            r = subprocess.run(["git", *args], cwd=racine, capture_output=True, text=True, timeout=20)
+            r = subprocess.run(["git", *args], cwd=racine, capture_output=True, encoding="utf-8", errors="replace", timeout=20)
         except (OSError, subprocess.SubprocessError):
             continue
         if r.returncode == 0:
-            resultat.update(s.strip() for s in r.stdout.splitlines() if s.strip())
+            resultat.update(s for s in r.stdout.split("\0") if s)
     return resultat
 
 

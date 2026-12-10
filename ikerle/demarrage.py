@@ -50,8 +50,8 @@ def reference_publiee() -> str:
     """Empreinte du commit d'Ikerle installé s'il est déjà poussé (immuable), sinon l'étiquette ``v<version>``."""
     dossier = Path(__file__).resolve().parent.parent
     try:
-        sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=dossier, capture_output=True, text=True, timeout=20)
-        distant = subprocess.run(["git", "branch", "-r", "--contains", "HEAD"], cwd=dossier, capture_output=True, text=True, timeout=20)
+        sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=dossier, capture_output=True, encoding="utf-8", errors="replace", timeout=20)
+        distant = subprocess.run(["git", "branch", "-r", "--contains", "HEAD"], cwd=dossier, capture_output=True, encoding="utf-8", errors="replace", timeout=20)
     except (OSError, subprocess.SubprocessError):
         return f"v{__version__}"
     if sha.returncode == 0 and distant.returncode == 0 and distant.stdout.strip():
@@ -127,7 +127,7 @@ def _skill() -> Optional[str]:
 def chemin_hook(racine: Path) -> tuple[Optional[str], str]:
     """Chemin relatif du hook pre-commit (respecte core.hooksPath), ou la raison de ne pas le proposer."""
     try:
-        r = subprocess.run(["git", "rev-parse", "--git-path", "hooks/pre-commit"], cwd=racine, capture_output=True, text=True, timeout=20)
+        r = subprocess.run(["git", "rev-parse", "--git-path", "hooks/pre-commit"], cwd=racine, capture_output=True, encoding="utf-8", errors="replace", timeout=20)
     except (OSError, subprocess.SubprocessError):
         return None, "git introuvable : hook pre-commit non proposé"
     if r.returncode != 0:

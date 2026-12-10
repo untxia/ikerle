@@ -11,7 +11,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from ikerle import cli, demarrage, osv, rapport
+from ikerle import cli, demarrage, faux_secrets, osv, rapport
 from ikerle.configs import Dependance, definitions_outils, lire_json, serveurs_mcp
 from ikerle.demo import verifier_sarif
 from ikerle.modeles import Fichier
@@ -180,6 +180,15 @@ class TestInit(Base):
         self.assertTrue(any("hook pre-commit existe déjà" in r for r in plan.remarques))
         plan.appliquer()
         self.assertEqual((self.dossier / ".git/hooks/pre-commit").read_text(encoding="utf-8"), "#!/bin/sh\nnpm run lint\n")
+
+    @unittest.skipUnless(shutil.which("git"), "git absent")
+    def test_changed_voit_un_nom_accentue(self):
+        # git échappe les noms accentués par défaut : le hook ne doit pas laisser passer « données.py ».
+        subprocess.run(["git", "init", "-q"], cwd=self.dossier, check=True)
+        self.ecrire("données.py", faux_secrets.remplir('import anthropic\nc = anthropic.Anthropic(api_key="{{CLE_ANTHROPIC}}")\n'))
+        subprocess.run(["git", "add", "-A"], cwd=self.dossier, check=True)
+        res = scanner(self.dossier, seulement_modifies=True, reglages=Reglages())
+        self.assertIn("A01 données.py", [f"{c.regle} {c.chemin}" for c in res.constats])
 
     def test_workflow_epingle(self):
         texte = demarrage.workflow("v1.2.3")
