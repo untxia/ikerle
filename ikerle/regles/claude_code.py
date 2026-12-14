@@ -252,4 +252,69 @@ F06 = Regle(
     portee="projet",
 )
 
-REGLES = [F01, F02, F03, F04, F05, F06]
+# ---------------------------------------------------------------------------
+# F07 : sous-agent qui lit le web et peut lancer des commandes, sans garde
+# ---------------------------------------------------------------------------
+
+FICHIER_AGENT = re.compile(r"(^|/)agents/[^/]+\.md$")
+ENTETE = re.compile(r"\A---\s*\n(?P<entete>.*?)\n---\s*(\n|\Z)", re.S)
+OUTILS_WEB = re.compile(r"^(WebFetch|WebSearch|mcp__[\w-]*(browser|fetch|playwright|puppeteer|firecrawl|scrape|web)[\w-]*(__.*)?)$", re.I)
+
+
+def _outils_agent(entete: str) -> list[str]:
+    """Liste « tools » de l'en-tête, sur une ligne (« Bash, Read ») ou en liste YAML (« - Bash »)."""
+    m = re.search(r"(?m)^tools\s*:[ \t]*(?P<valeur>[^\n]*)$", entete)
+    if not m:
+        return []
+    valeur = m.group("valeur").strip().strip("[]")
+    if valeur:
+        return [o.strip().strip("\"'") for o in valeur.split(",") if o.strip()]
+    suite = entete[m.end():]
+    return [o.strip().strip("\"'") for o in re.findall(r"(?m)^\s+-\s*([^\n#]+)", suite.split("\n\n")[0])]
+
+
+def _garde_bash(entete: str) -> bool:
+    """Hook PreToolUse sur Bash dans l'en-tête, Bash retiré par disallowedTools, ou mode plan."""
+    hook = re.search(r"(?m)^hooks\s*:", entete) and "PreToolUse" in entete and re.search(r"matcher\s*:\s*[\"']?[^\n]*\bBash\b", entete)
+    retire = re.search(r"(?m)^disallowedTools\s*:[^\n]*\bBash\b", entete)
+    plan = re.search(r"(?m)^permissionMode\s*:\s*[\"']?plan\b", entete)
+    return bool(hook or retire or plan)
+
+
+def _f07(fichier: Fichier) -> Iterator[Constat]:
+    if not FICHIER_AGENT.search(fichier.chemin):
+        return
+    m = ENTETE.match(fichier.texte)
+    if not m:
+        return
+    entete = m.group("entete")
+    outils = _outils_agent(entete)
+    web = [o for o in outils if OUTILS_WEB.match(o)]
+    if "Bash" in outils and web and not _garde_bash(entete):
+        ligne = fichier.ligne_de(m.start("entete") + entete.find("tools"))
+        yield F07.constat(fichier, ligne, f"sous-agent avec Bash et {web[0]} sans garde : une page lue peut lui faire lancer une commande")
+
+
+F07 = Regle(
+    id="F07",
+    titre="Sous-agent Claude Code qui lit le web et peut lancer des commandes, sans garde",
+    gravite=G.ELEVEE,
+    owasp=("ASI01", "ASI05"),
+    methode="R",
+    motif="agents/*.md dont « tools » contient Bash et WebFetch, WebSearch ou un navigateur MCP, sans hook PreToolUse sur Bash",
+    conditions="définitions de sous-agents (.claude/agents/*.md, agents/*.md) avec une liste « tools »",
+    correctif="hook PreToolUse sur Bash qui n'autorise que les commandes utiles (code 2 sinon), ou retirer Bash",
+    exemple_vulnerable={".claude/agents/veille.md": (
+        "---\nname: veille\ndescription: Lit les sites des concurrents et résume.\ntools: Bash, Read, Write, WebFetch\n---\n\n"
+        "Télécharge les pages avec curl et résume-les.\n"
+    ), ".claude/settings.json": '{ "permissions": { "deny": ["Read(./.env)", "Read(./.env.*)", "Read(~/.ssh/**)"] } }\n'},
+    exemple_sain={".claude/agents/veille.md": (
+        "---\nname: veille\ndescription: Lit les sites des concurrents et résume.\ntools: Bash, Read, Write, WebFetch\n"
+        "hooks:\n  PreToolUse:\n    - matcher: \"Bash\"\n      hooks:\n        - type: command\n"
+        "          command: 'python \"$HOME/.claude/veille/garde.py\"'\n---\n\n"
+        "Télécharge les pages avec curl et résume-les.\n"
+    ), ".claude/settings.json": '{ "permissions": { "deny": ["Read(./.env)", "Read(./.env.*)", "Read(~/.ssh/**)"] } }\n'},
+    detecter=_f07,
+)
+
+REGLES = [F01, F02, F03, F04, F05, F06, F07]

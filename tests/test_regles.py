@@ -20,10 +20,10 @@ def _scanner_exemple(regle, exemples):
 
 
 class TestCatalogue(unittest.TestCase):
-    def test_67_verifications_en_11_familles(self):
-        self.assertEqual(len(CATALOGUE), 67)
+    def test_68_verifications_en_11_familles(self):
+        self.assertEqual(len(CATALOGUE), 68)
         self.assertEqual({r.famille for r in CATALOGUE}, set(FAMILLES) - {"V"})  # V : règles de veille, propres à chaque poste
-        self.assertEqual(len({r.id for r in CATALOGUE}), 67)
+        self.assertEqual(len({r.id for r in CATALOGUE}), 68)
 
     def test_toutes_les_familles_actives(self):
         actives = {r.famille for r in regles_actives()}

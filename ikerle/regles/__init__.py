@@ -1,4 +1,4 @@
-"""Catalogue des vérifications : 67 règles réparties en 11 familles (A à K)."""
+"""Catalogue des vérifications : 68 règles réparties en 11 familles (A à K)."""
 
 from __future__ import annotations
 

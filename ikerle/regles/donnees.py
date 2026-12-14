@@ -103,7 +103,7 @@ G02 = Regle(
 # G03 : recherche vectorielle sans filtre par utilisateur
 # ---------------------------------------------------------------------------
 
-FILTRE_PROPRIETAIRE = re.compile(r"\b(user_?id|userId|owner_?id|ownerId|org_?id|orgId|organi[sz]ation_?id|tenant_?id|tenantId|account_?id|auth\.uid\(\)|utilisateur_?id|client_?id|namespace)\b", re.I)
+FILTRE_PROPRIETAIRE = re.compile(r"\b(user_?id|userId|owner_?id|ownerId|org_?id|orgId|organi[sz]ation_?id|tenant_?id|tenantId|account_?id|auth\.uid\(\)|utilisateur_?id|client_?id|namespace|(p_)?(project|projet|workspace)(_?id)?)\b", re.I)
 RECHERCHE_SQL = re.compile(r"<=>|<->|<#>|\bmatch_\w*\s*\(", re.I)
 FONCTION_SQL = re.compile(r"\bcreate\s+(or\s+replace\s+)?function\s+(?P<nom>[\w.\"]+)\s*\((?P<corps>.*?)(\$\$|\$\w+\$)(?P<code>.*?)(\$\$|\$\w+\$)", re.I | re.S)
 RECHERCHE_CODE = re.compile(
@@ -117,7 +117,8 @@ def _g03(fichier: Fichier, projet: Projet) -> Iterator[Constat]:
     if fichier.extension == ".sql":
         for m in FONCTION_SQL.finditer(fichier.texte):
             code = m.group("code")
-            if RECHERCHE_SQL.search(code) and "embedding" in (m.group("corps") + code).lower() and not FILTRE_PROPRIETAIRE.search(m.group("corps") + code):
+            # Le filtre doit être dans le corps : un paramètre p_user_id déclaré mais jamais utilisé ne filtre rien.
+            if RECHERCHE_SQL.search(code) and "embedding" in (m.group("corps") + code).lower() and not FILTRE_PROPRIETAIRE.search(code):
                 yield G03.constat(fichier, fichier.ligne_de(m.start()), f"fonction {m.group('nom')} : recherche vectorielle sur toute la table, sans filtre par utilisateur")
         return
     if not fichier.est_code:

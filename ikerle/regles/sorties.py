@@ -20,7 +20,7 @@ HTML_BRUT = re.compile(
     r"(\.(?:innerHTML|outerHTML)\s*\+?=(?!=)|\.insertAdjacentHTML\s*\(|document\.write(?:ln)?\s*\(|dangerouslySetInnerHTML|"
     r"\bv-html\s*=|\{@html\s|\|\s*safe\b|\{%\s*autoescape\s+false|\bMarkup\s*\(|\bmark_safe\s*\()"
 )
-NETTOYAGE = re.compile(r"(?i)(DOMPurify|sanitize|purify|escapeHtml|escape_html|xss\(|bleach\.clean|html\.escape)")
+NETTOYAGE = re.compile(r"(?i)(DOMPurify|sanitize|purify|escapeHtml|escape_html|xss\(|bleach\.clean|html\.escape|\besc(ape)?\()")
 
 
 def contexte_chat(fichier: Fichier) -> bool:
@@ -113,10 +113,15 @@ VALIDATION = re.compile(
     r"(?<!JSON)\.parse\(|safeParse|z\.object|\bzod\b|pydantic|BaseModel|model_validate|parse_obj|jsonschema|\bajv\b|TypeAdapter|"
     r"json_schema|response_format|output_type|with_structured_output|structuredOutput|valibot|\byup\b|\bjoi\b|validate\("
 )
+# Ollama : « format » reçoit un schéma JSON (variable ou objet), le modèle ne peut produire que ce schéma.
+# « format: 'json' » seul n'impose aucun schéma et ne compte pas.
+FORMAT_OLLAMA = re.compile(r"\bformat\s*[:=]\s*(?![\"'`]json[\"'`])(\{|[A-Za-z_][\w.]*\b(?!\s*\())")
 
 
 def _d03(fichier: Fichier) -> Iterator[Constat]:
     if not utilise_llm(fichier) or VALIDATION.search(fichier.texte):
+        return
+    if re.search(r"(?i)\bollama\b|/api/chat\b", fichier.texte) and FORMAT_OLLAMA.search(fichier.texte):
         return
     for ligne, m in chercher(fichier, PARSE_JSON):
         argument = texte_entre_parentheses(fichier.texte, m.end() - 1, 300)

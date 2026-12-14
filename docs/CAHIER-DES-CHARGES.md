@@ -81,7 +81,7 @@ Le chercheur enchaîne six missions, des plus économes (0 token) aux plus pouss
 
 ## Catalogue des vérifications
 
-Le chercheur démarre avec 67 vérifications réparties en 11 familles, chacune reliée aux références OWASP.
+Le chercheur démarre avec 67 vérifications (68 avec F07, ajoutée après le scan du 14/12/2026) réparties en 11 familles, chacune reliée aux références OWASP.
 
 Méthode : **R** = règle fixe, 0 token · **R+IA** = règle, puis IA seulement si le cas est douteux · **T** = test d'attaque contrôlé · **V** = veille, 0 token.
 
@@ -159,6 +159,7 @@ Les secrets non liés à l'IA (AWS, Stripe…) restent chez Zaindari ; Ikerle le
 | F04 | Skill ou plugin d'origine inconnue qui lance des commandes réseau ou shell | Moyenne | R+IA |
 | F05 | `CLAUDE.md` ou `AGENTS.md` d'un dépôt tiers avec des instructions suspectes | Moyenne | R+IA |
 | F06 | Aucune règle qui interdit à l'agent de lire `.env` ou `~/.ssh` | Moyenne | R |
+| F07 | Sous-agent qui lit le web (WebFetch, WebSearch, navigateur MCP) et a Bash, sans hook PreToolUse sur Bash | Élevée | R |
 
 ### G. Mémoire, RAG et données (LLM04, LLM08, ASI06)
 
