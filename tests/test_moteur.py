@@ -171,7 +171,7 @@ class TestCommandes(Base):
     def test_regles(self):
         code, sortie, _ = self.lancer("regles", "--toutes")
         self.assertEqual(code, 0)
-        self.assertIn("sur 67 au catalogue", sortie)
+        self.assertIn("sur 68 au catalogue", sortie)
 
     @unittest.skipUnless(shutil.which("git"), "git absent")
     def test_changed(self):

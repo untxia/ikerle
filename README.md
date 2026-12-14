@@ -36,7 +36,7 @@ ikerle corrige --appliquer A01-3f2a9c    # applique un correctif relu, rescanne,
 ikerle veille                            # avis récents sur les paquets IA et MCP → règles proposées (réseau)
 ikerle veille --importer avis.json       # même chose depuis un fichier d'avis, sans réseau
 ikerle veille --activer V001,V004       # active des règles proposées après relecture (retestées avant) ; ou --activer toutes
-ikerle regles --toutes                   # les 67 vérifications et leurs références OWASP
+ikerle regles --toutes                   # les 68 vérifications et leurs références OWASP
 ```
 
 Exemple de rapport court :
@@ -98,7 +98,7 @@ L'onglet Security est gratuit pour un dépôt public ; un dépôt privé demande
 
 ## Ce que font les phases 1 à 5
 
-- 62 vérifications actives : familles A (secrets), B (injection de prompt), C (outils), D (sorties du modèle), E (MCP et chaîne d'approvisionnement), F (Claude Code), G (mémoire, RAG, Supabase), H (fuite du prompt système), I (coûts), J (multi-agents et agents incontrôlés), K (confiance humain-agent et désinformation).
+- 63 vérifications actives : familles A (secrets), B (injection de prompt), C (outils), D (sorties du modèle), E (MCP et chaîne d'approvisionnement), F (Claude Code), G (mémoire, RAG, Supabase), H (fuite du prompt système), I (coûts), J (multi-agents et agents incontrôlés), K (confiance humain-agent et désinformation).
 - Analyse syntaxique (AST) pour Python, motifs pour JS, TS, Svelte, Vue, SQL et les configs (MCP en JSON ou JSONC, réglages de Claude Code, migrations Supabase).
 - Empreintes des serveurs MCP (E02) : enregistrées au premier scan dans `.ikerle/empreintes-mcp.json` ; un serveur qui change (version, paquet, URL) est signalé jusqu'à `ikerle scan --approuver-mcp`.
 - 5 vérifications par tests d'attaque (B04, B05, G07, H03, I06) avec `ikerle sonde`.

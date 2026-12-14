@@ -190,8 +190,13 @@ HTTP_PY = re.compile(r"^(requests|httpx|session|client|s)\.(get|post|put|delete|
 HTTP_JS = re.compile(r"(?<![\w.$])(fetch|axios\.(?:get|post|put|delete|request)|got|ky\.(?:get|post))\s*\(\s*(?![`'\"](?:/|https?://))(?!`/)")
 LISTE_BLANCHE = re.compile(
     r"(?i)(allowed_?domains|allowed_?hosts|allowlist|whitelist|liste_?blanche|domaines?_?autoris|hostname\s+(not\s+)?in\b|"
-    r"netloc\s+(not\s+)?in\b|isAllowedUrl|is_allowed_url|allowedHosts|ALLOWED_ORIGINS_FETCH|\.hostname\)\s*\)|hosts?_autoris)"
+    r"netloc\s+(not\s+)?in\b|isAllowedUrl|is_allowed_url|allowedHosts|ALLOWED_ORIGINS_FETCH|\.hostname\)\s*\)|hosts?_autoris|"
+    # Garde anti-SSRF : adresses IP privées et locales refusées après résolution DNS (robot qui lit le web public).
+    r"\.is_global\b|\.is_private\b|\bBlockList\b|isPublicIp|ipPublique|ip_publique|adresse_publique|safeFetch|safe_fetch)"
 )
+# URL construite sur une adresse de configuration (modèle local, API fixe) : pas choisie par le modèle.
+BASE_CONFIG_JS = re.compile(r"\s*(?:new\s+URL\s*\([^,()]*,\s*)?(?:CONFIG|config|settings|process\.env|import\.meta\.env)\.\w+")
+NOMS_CONFIG_PY = {"CONFIG", "config", "settings", "SETTINGS", "environ", "getenv"}
 
 
 def _c05(fichier: Fichier) -> Iterator[Constat]:
@@ -202,11 +207,15 @@ def _c05(fichier: Fichier) -> Iterator[Constat]:
             nom = nom_appel(c)
             premier = c.args[0] if c.args else (mot_cle(c, "url").value if mot_cle(c, "url") else None)
             if HTTP_PY.search(nom) and premier is not None and not est_litteral(premier):
+                if noms_dans(premier) & NOMS_CONFIG_PY:
+                    continue  # adresse lue dans la configuration
                 if isinstance(premier, ast.JoinedStr) and premier.values and isinstance(premier.values[0], ast.Constant) and str(premier.values[0].value).startswith("http"):
                     continue  # domaine fixe, seul le chemin varie
                 yield C05.constat(fichier, c.lineno, f"{nom}() vers une URL variable, sans liste blanche de domaines")
     elif fichier.est_js:
         for ligne, m in chercher(fichier, HTTP_JS):
+            if BASE_CONFIG_JS.match(fichier.texte, m.end()):
+                continue  # adresse de base lue dans la configuration
             yield C05.constat(fichier, ligne, f"{m.group(1)}() vers une URL variable, sans liste blanche de domaines")
 
 

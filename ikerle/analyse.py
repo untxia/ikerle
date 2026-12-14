@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import ast
+import io
 import math
 import re
+import tokenize
 from collections import Counter
 from typing import Iterator, Optional
 
@@ -121,17 +123,50 @@ APPEL_LLM = re.compile(
 )
 
 
+def _python_sans_texte(texte: str) -> str:
+    """Code Python dont les commentaires et les textes sont effacés sur place, sauf les textes qui ressemblent à une
+    adresse (« /api/chat ») ; le reste du code garde ses espaces et sa ponctuation.
+
+    Un message ou un libellé qui cite un fournisseur (« Clé API Anthropic » dans un scanner de secrets) ne fait
+    pas d'un fichier un agent IA ; un import, un appel ou une URL de modèle, si.
+    """
+    debuts = [0]
+    for ligne in texte.splitlines(keepends=True):
+        debuts.append(debuts[-1] + len(ligne))
+    caracteres = list(texte)
+    texte_fstring = getattr(tokenize, "FSTRING_MIDDLE", -1)
+    try:
+        for jeton in tokenize.generate_tokens(io.StringIO(texte).readline):
+            if jeton.type == tokenize.COMMENT or (jeton.type in (tokenize.STRING, texte_fstring) and "/" not in jeton.string):
+                a = debuts[jeton.start[0] - 1] + jeton.start[1]
+                b = debuts[jeton.end[0] - 1] + jeton.end[1]
+                for i in range(a, min(b, len(caracteres))):
+                    if caracteres[i] != "\n":
+                        caracteres[i] = " "
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return texte
+    return "".join(caracteres)
+
+
 def utilise_llm(fichier: Fichier) -> bool:
     if fichier._llm is None:
-        fichier._llm = fichier.est_code and bool(_MOTIFS_LLM.search(fichier.texte))
+        if not fichier.est_code:
+            fichier._llm = False
+        else:
+            texte = _python_sans_texte(fichier.texte) if fichier.est_python else fichier.texte
+            fichier._llm = bool(_MOTIFS_LLM.search(texte))
     return fichier._llm
 
 
+FICHIER_DE_TEST = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]+\.py$|[._](test|spec)\.[cm]?[jt]sx?$")
+
+
 def projet_utilise_llm(projet) -> bool:
-    """Au moins un fichier du projet appelle un modèle (résultat mis en cache sur le projet)."""
+    """Au moins un fichier du projet, hors tests, appelle un modèle (résultat mis en cache sur le projet).
+    Un test qui cite une adresse de chat (sonde, fixture) ne fait pas d'un projet un agent IA."""
     valeur = getattr(projet, "_llm", None)
     if valeur is None:
-        valeur = any(utilise_llm(f) for f in projet.fichiers)
+        valeur = any(utilise_llm(f) for f in projet.fichiers if not FICHIER_DE_TEST.search(f.chemin))
         projet._llm = valeur
     return valeur
 

@@ -63,6 +63,13 @@ RENVOI_JS = re.compile(r"(res\.(json|send)|Response\.json|NextResponse\.json|\bj
 NOMS_SENSIBLES_JS = re.compile(r"\b(systemPrompt|SYSTEM_PROMPT|system_prompt|system|messages|history|historique|conversation)\b(?!\s*\.\s*(length|size|count)\b)(?!\s*:)")
 
 
+def _sans_texte_js(arguments: str) -> str:
+    """Arguments d'un console.log sans le texte des messages : seules les variables (et ${…}) comptent.
+    « Ne copie la clé dans aucune conversation » n'écrit aucune conversation dans les logs."""
+    sans_chaines = re.sub(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"", "''", arguments)
+    return re.sub(r"`(?:[^`\\]|\\.)*`", lambda m: " ".join(re.findall(r"\$\{([^}]*)\}", m.group(0))), sans_chaines)
+
+
 def _h02(fichier: Fichier) -> Iterator[Constat]:
     if not utilise_llm(fichier):
         return
@@ -80,7 +87,7 @@ def _h02(fichier: Fichier) -> Iterator[Constat]:
                     yield H02.constat(fichier, n.lineno, "prompt système renvoyé au navigateur dans la réponse")
     elif fichier.est_js:
         for ligne, m in chercher(fichier, JOURNAL_JS):
-            s = NOMS_SENSIBLES_JS.search(m.group(2))
+            s = NOMS_SENSIBLES_JS.search(_sans_texte_js(m.group(2)))
             if s:
                 yield H02.constat(fichier, ligne, f"{s.group(1)} écrit dans les logs (console.{m.group(1)})")
         for ligne, m in chercher(fichier, RENVOI_JS):
