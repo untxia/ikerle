@@ -38,6 +38,10 @@ class TestDetectionIA(unittest.TestCase):
         self.assertTrue(utilise_llm(self.fichier("agent.py", "import requests\nr = requests.post('http://127.0.0.1:11434/api/chat')\n")))
         self.assertTrue(utilise_llm(self.fichier("agent.py", "r = client.messages.create(model=m)\n")))
 
+    def test_commentaire_javascript(self):
+        self.assertFalse(utilise_llm(self.fichier("web/app.js", "// Une question à Ollama peut durer.\n/* openai */\nfetch(path);\n")))
+        self.assertTrue(utilise_llm(self.fichier("src/a.mjs", "const u = 'http://127.0.0.1:11434/api/chat'; // modèle local\n")))
+
     def test_projet_dont_seuls_les_tests_citent_une_ia(self):
         projet = {"app.py": "def somme(a, b):\n    return a + b\n",
                   "page.html": "<div id='x'></div><script>x.innerHTML = donnees;</script>\n",

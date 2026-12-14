@@ -123,6 +123,10 @@ APPEL_LLM = re.compile(
 )
 
 
+# Commentaires JavaScript : blocs /* … */ et lignes qui commencent par // (une URL « http://… » dans un texte reste).
+_COMMENTAIRES_JS = re.compile(r"/\*.*?\*/|^[ \t]*//[^\n]*", re.S | re.M)
+
+
 def _python_sans_texte(texte: str) -> str:
     """Code Python dont les commentaires et les textes sont effacés sur place, sauf les textes qui ressemblent à une
     adresse (« /api/chat ») ; le reste du code garde ses espaces et sa ponctuation.
@@ -153,7 +157,7 @@ def utilise_llm(fichier: Fichier) -> bool:
         if not fichier.est_code:
             fichier._llm = False
         else:
-            texte = _python_sans_texte(fichier.texte) if fichier.est_python else fichier.texte
+            texte = _python_sans_texte(fichier.texte) if fichier.est_python else _COMMENTAIRES_JS.sub(" ", fichier.texte) if fichier.est_js else fichier.texte
             fichier._llm = bool(_MOTIFS_LLM.search(texte))
     return fichier._llm
 
